@@ -2,89 +2,64 @@
 
 # Modulo
 
-Your own music server, with an app for every screen.
-
-Modulo keeps your music on a server you run and plays it on Windows, macOS,
-Linux, Android, iPhone and iPad, and in any web browser. Bring your own files,
-or search for what you don't have and play it at once.
+Modulo is a self-hosted music server. Play your own files in a browser or
+on Windows, macOS, Linux, Android, iPhone and iPad. You can also search
+MusicBrainz and stream matching tracks from YouTube Music when available.
 
 <p>
-  <img src="docs/images/player-desktop.webp" height="400" alt="The player on a computer: the cover, lyrics following the song, and what's up next">
-  <img src="docs/images/player-phone.webp" height="400" alt="The player on a phone">
+  <img src="docs/images/player-desktop.webp" height="400" alt="Desktop player with synchronized lyrics and the queue">
+  <img src="docs/images/player-phone.webp" height="400" alt="Phone player with playback controls and a visualizer">
 </p>
 
-## What it does
+- Each account has its own library, playlists and listening history.
+- Download music in the installed apps to listen offline.
+- Move playback between devices, host a listen party or share a link.
+  Anyone with a public song, album or playlist link can listen and
+  download available files.
 
-- **Your music folder, and more.** Modulo serves the files you have, and
-  searches MusicBrainz and YouTube Music for the rest. Anything found plays
-  right away, streamed until the server has kept a copy.
-- **Better copies.** Ask for better audio for a song or an album, and the
-  server looks on Soulseek or through Prowlarr and qBittorrent, and swaps in
-  a lossless copy when it finds one.
-- **Every device in step.** Move what's playing from your phone to your
-  computer, control one from the other, or start a listen party that others
-  on the server join with a code, and anyone with its link in a browser.
-- **Offline.** Download albums and playlists and play them without the
-  server. Plays and hearts are sent once it's back.
-- **Share links.** Send a song, an album or a playlist that anyone can play
-  in a browser, without an account.
-- **Made for listening.** Lyrics that follow the song, word by word where
-  known, a visualizer that moves with the music, and every track at the same
-  volume.
-- **Your history.** Play counts, your last weeks and months, a look back at
-  each year, and your history brought in from Spotify, Apple Music or
-  YouTube Music.
-- **For everyone you know.** Each account has its own library, favorites and
-  playlists, private unless shared.
+## Join an existing server
 
-## Quick start
+Ask the administrator for the server address and an account. Open the
+address in a browser or [install an app](https://certainhuman.github.io/modulo-music/start/apps/)
+from the [latest release](https://github.com/certainhuman/modulo-music/releases/latest).
 
-Run the server with Docker Compose, which downloads its image, with yt-dlp,
-ffmpeg and the web app inside, from `ghcr.io/certainhuman/modulo-music`:
+## Run your own server
+
+You'll need Git and Docker Compose on an x86-64 machine. For 64-bit ARM,
+[build the image from source](https://certainhuman.github.io/modulo-music/start/server/#build-it-yourself).
+
+**Start on a trusted network.** Anyone who can reach a new server can
+create its first administrator account.
 
 ```bash
 git clone https://github.com/certainhuman/modulo-music.git
 cd modulo-music
-echo "MODULO_MUSIC_FOLDER=/path/to/your/music" > .env
-docker compose up -d
 ```
 
-The image is for x86-64; on ARM, [build it
-yourself](https://certainhuman.github.io/modulo-music/start/server/#build-it-yourself).
+Modulo looks for music in `./music` by default. To use an existing folder,
+create `.env` beside `compose.yaml` and add `MODULO_MUSIC_FOLDER=/srv/music`.
+Replace `/srv/music` with the path on this machine. Keep `.env` out of
+version control.
 
-Then open `http://<your server>:4650` in a browser or an app, and **create
-the first account right away**: it becomes the administrator, and until it
-exists anyone who can reach the server can claim it.
+```bash
+docker compose up -d
+docker compose ps
+```
 
-Get the apps from the [latest
-release](https://github.com/certainhuman/modulo-music/releases/latest):
+When the server is healthy, open <http://localhost:4650> on that computer
+and create your account. On another device, use the server's network
+address, for example `http://192.168.1.20:4650`.
 
-| Platform | Download |
-|---|---|
-| Windows | `Modulo-<version>-windows-x64.zip`: unpack it and run `modulo.exe` |
-| macOS 12 or later | `Modulo-<version>-macos.zip` |
-| Linux | `Modulo-<version>-linux-x64.tar.gz` (needs GTK 3, libmpv and libsecret) |
-| Android | `Modulo-<version>-android-arm64.apk` (`arm32` for older phones) |
-| iPhone and iPad | Through [SideStore](https://sidestore.io), from the source `https://github.com/certainhuman/modulo-music/releases/latest/download/sidestore.json` |
-| Web | Served by the server, at its own address |
+The image includes the web app, yt-dlp and ffmpeg. Check that you have
+permission to download and share music before using external sources.
 
-[Installing the apps](https://certainhuman.github.io/modulo-music/start/apps/)
-has the steps for iOS and for the Mac's first launch.
+## Documentation
 
-To reach the server from outside your network, put HTTPS in front of it:
-[Reach it from outside](https://certainhuman.github.io/modulo-music/start/outside/)
-shows how, Cloudflare Tunnel included.
-
-What you fetch from YouTube, Soulseek or torrents is your responsibility:
-check that you're allowed to, for the music and where you live.
-
-## Learn more
-
-The [Modulo docs](https://certainhuman.github.io/modulo-music/) cover
-setting up a server, installing the apps, adding music, and everything
-Modulo does. Working on the code? Start with [AGENTS.md](AGENTS.md).
+[User guide](https://certainhuman.github.io/modulo-music/) ·
+[Remote access](https://certainhuman.github.io/modulo-music/start/outside/) ·
+[Backups](https://certainhuman.github.io/modulo-music/server/backups/) ·
+[Contributing and technical reference](AGENTS.md)
 
 ## License
 
-MIT: see [LICENSE](LICENSE). Bundled fonts and vendored packages keep
-their own licenses, alongside them.
+[MIT](LICENSE). Bundled fonts and vendored packages have their own licenses.

@@ -1,252 +1,166 @@
 # Running a server
 
-How to run and set up the Modulo server. [docker.md](docker.md) runs it in
-Docker, with yt-dlp, ffmpeg and the web app built in; what follows holds
-either way.
-
-## Running it
-
-From the repository's root, with Rust installed:
-
-```bash
-cargo run -p modulo-server
-```
+From the repository root, run `cargo run -p modulo-server` with stable Rust.
+Check `http://127.0.0.1:4650/health` and create the first administrator
+using an installed client or the [web app](#web-app) before exposing the
+server. For the bundled server and web app, see [Docker](docker.md).
 
 ## Environment
 
-Configuration is by environment variable:
+These defaults apply to a native process. [Docker overrides](docker.md#environment)
+include the bind address and paths. For contact, public address and
+configurable metadata endpoints, saved Administration settings take
+precedence over environment variables, then built-in defaults. Clear a
+saved override to restore the fallback.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MODULO_BIND` | `127.0.0.1:4650` | Address the server listens on. |
-| `MODULO_DATA_DIR` | `data` | Folder for the SQLite database (`modulo.db`), fetched audio (`audio/`), pictures (`art/`), songs being streamed (`streaming/`) and songs converted to lower bitrates (`transcodes/`). |
-| `MODULO_MUSIC_DIR` | none | Folder of audio files to serve. Without it, no local files are served. |
-| `MODULO_SAVE_TO_MUSIC_DIR` | `off` | `on` saves fetched audio into the music folder, filed and tagged, instead of into `audio/` under the data folder. Needs `MODULO_MUSIC_DIR`, and the server needs write access to it. See [Saving into the music folder](#saving-into-the-music-folder). |
-| `MODULO_WEB_DIR` | none | The web app, as `flutter build web` leaves it (`app/build/web`), to serve at `/`. Without it, only the API is served. See [Web app](#web-app). |
-| `MODULO_YTDLP` | none | The yt-dlp program, as a path or as a name on `PATH`. Without it, the server fetches and streams no audio. See [Fetching audio](sources.md#fetching-audio) and [Streaming](playback.md#streaming). |
-| `MODULO_FFMPEG` | `ffmpeg` | The ffmpeg program, as a path or as a name on `PATH`. Used to decode audio the server cannot decode by itself when measuring loudness, and, where it has libopus, to convert songs to lower bitrates. See [Loudness](playback.md#loudness-and-levels) and [Lower bitrates](playback.md#lower-bitrates). |
-| `MODULO_CONTACT` | none | A URL or email address sent, in the User-Agent, to MusicBrainz and the other services the server asks for metadata, pictures and lyrics. They ask every client for one, and MusicBrainz may throttle clients without it. A contact set in Administration is sent instead; this is sent where none is, so it can be left unset. |
-| `MODULO_PUBLIC_URL` | none | The address people outside reach the server at, such as `https://music.example.org`: share links, and what other sites are told of them, are made with it. Only a scheme and a host (and port). An address set in Administration is used instead; where neither is set, a link is made with the address it was asked at, which behind a tunnel or proxy is usually what it should be. See [Share links](sharing.md). |
-| `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz, or a mirror of it. Administration can point it elsewhere and say how often it is asked (see [Administration](#administration)); this is used where it has not. |
-| `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Where artists like the ones played here are asked for, for recommendations. `off` asks nobody. See [Recommendations](catalog.md#recommendations). Administration can turn it on or off and point it elsewhere; this is used where it has not. |
-| `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | Where radio asks for songs by an artist and by artists like them. `off` asks nobody, and radio plays from the library alone; off too when `MODULO_LISTENBRAINZ_URL` is `off` and this is not set. See [Radio](catalog.md#radio). Administration can change it, as above. |
-| `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Where lyrics are looked up. `off` looks up none; lyrics in the music folder are found all the same. See [Lyrics](catalog.md#lyrics). Administration can change it, as above. |
-| `MODULO_YOUTUBE_DIRECT` | `on` | Whether YouTube Music is asked directly, before yt-dlp, when searching and streaming. `off` asks only yt-dlp. See [Asking YouTube Music directly](sources.md#asking-youtube-music-directly). |
-| `MODULO_TRUSTED_PROXIES` | none | Reverse proxies in front of the server, as addresses or CIDR ranges separated by commas, such as `127.0.0.1`. Only these are believed when they say, in `X-Forwarded-For`, who a request comes from. See [HTTPS](#https). |
+| `MODULO_BIND` | `127.0.0.1:4650` | Listen address and port. |
+| `MODULO_DATA_DIR` | `data` | SQLite database (`modulo.db`), `audio/`, `art/`, `streaming/` and `transcodes/`. |
+| `MODULO_MUSIC_DIR` | unset | Optional [local audio folder](#the-music-folder). |
+| `MODULO_SAVE_TO_MUSIC_DIR` | `off` | Set to `on` to [save fetched files](#saving-into-the-music-folder) in a writable music folder. |
+| `MODULO_WEB_DIR` | unset | Web build directory to serve at `/`. |
+| `MODULO_YTDLP` | unset | Executable path or command on `PATH`. Without yt-dlp, stored audio still plays. Online [fetching](sources.md#fetching-audio) and [streaming](playback.md#streaming) through yt-dlp are unavailable. |
+| `MODULO_FFMPEG` | `ffmpeg` | Decoder fallback for analysis and encoder for [lower bitrates](playback.md#lower-bitrates) with libopus. |
+| `MODULO_CONTACT` | unset | URL or email for the User-Agent sent to metadata, art and lyrics providers. MusicBrainz may throttle unidentified clients. |
+| `MODULO_PUBLIC_URL` | unset | Origin for [share links](sharing.md), including scheme and optional port. Defaults to the request address. |
+| `MODULO_MUSICBRAINZ_URL` | `https://musicbrainz.org` | Metadata service or mirror. Required. |
+| `MODULO_LISTENBRAINZ_URL` | `https://labs.api.listenbrainz.org` | Similar artists for [recommendations](catalog.md#recommendations). Set to `off` to disable. |
+| `MODULO_LISTENBRAINZ_API_URL` | `https://api.listenbrainz.org` | [Radio](catalog.md#radio) lookups. Accepts `off`. Defaults to off if the Labs URL is off and this variable is unset. |
+| `MODULO_LRCLIB_URL` | `https://lrclib.net/` | Lyrics lookup. `off` still allows local [lyrics](catalog.md#lyrics). |
+| `MODULO_YOUTUBE_DIRECT` | `on` | Try [direct requests](sources.md#asking-youtube-music-directly) before yt-dlp. `off` skips direct requests. |
+| `MODULO_TRUSTED_PROXIES` | unset | Comma-separated addresses or CIDR ranges allowed to supply client addresses via `X-Forwarded-For`. |
 
 ## HTTPS
 
-The server speaks plain HTTP. That is fine on the machine it runs on and on
-a network you trust. To reach it from anywhere else, put a reverse proxy in
-front of it that adds HTTPS, keep the server itself on `127.0.0.1` (the
-default `MODULO_BIND`), and tell it to believe the proxy about who is
-connecting, or every wrong password will seem to come from the proxy:
+Modulo serves HTTP. For public access, terminate HTTPS at a reverse proxy.
+When the proxy and native server share a host, keep the default loopback
+binding. Set `MODULO_TRUSTED_PROXIES=127.0.0.1` only if that is the
+proxy's connecting address and you trust local connections. Otherwise
+[verify the peer address](../site/pages/start/outside.md#verify-the-proxy-address)
+before configuring trust. Sign-in limits depend on this address.
 
-```bash
-MODULO_TRUSTED_PROXIES=127.0.0.1 cargo run -p modulo-server --release
-```
-
-[Caddy](https://caddyserver.com) gets and renews a certificate by itself.
-For a domain whose DNS points at the machine, with ports 80 and 443
-reachable, the whole `Caddyfile` is:
-
-```
-music.example.com {
-	reverse_proxy 127.0.0.1:4650
-}
-```
-
-With nginx and a certificate you already have:
+Use [Caddy](../site/pages/start/outside.md#caddy) or adapt this nginx
+configuration. Forward range requests for seeking and WebSocket upgrades
+for devices and parties.
 
 ```nginx
+# In the http context, outside the server block
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name music.example.com;
     ssl_certificate     /etc/ssl/music.example.com/fullchain.pem;
     ssl_certificate_key /etc/ssl/music.example.com/privkey.pem;
-    # Albums can take a while to fetch.
-    proxy_read_timeout 120s;
 
     location / {
         proxy_pass http://127.0.0.1:4650;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 120s;
     }
 }
 ```
 
-Both pass `Range` requests through untouched, which seeking needs. The app
-then connects to `https://music.example.com`. It warns before signing in to
-a plain `http://` address that is not on the local network.
-
 ## Web app
 
-The app also runs in a web browser, served by the server itself, at its own
-address beside the API. Build it from `app/`, and point the server at the
-result:
+From the repository root, build and serve the web app in Bash.
 
 ```bash
-flutter build web --release --no-web-resources-cdn
-```
-
-```bash
+(cd app && flutter build web --release --no-web-resources-cdn)
 MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
 ```
 
-Then open the server's address, such as `http://127.0.0.1:4650`, in a
-browser. `--no-web-resources-cdn` has the server send the parts of Flutter
-that would otherwise come from Google, so the app works on a network
-without the internet. Behind a reverse proxy, the app must be at the root of
-its address: `https://music.example.com/`, not `.../music/`.
+In PowerShell, start in the same directory.
 
-Every file of it is sent with `Cache-Control: no-cache`, so a browser asks
-each time whether there is a newer one, and an upgraded server never runs an
-old app; a file that has not changed costs a `304`. Where a `.br` or `.gz`
-copy of a file lies beside it, browsers that take it get that instead. An
-address without a file name extension is one of the app's own pages and gets
-`index.html`. Anything under `/api` is always the API's.
+```powershell
+Push-Location app
+flutter build web --release --no-web-resources-cdn
+Pop-Location
+$env:MODULO_WEB_DIR = "app/build/web"
+cargo run -p modulo-server
+```
 
-**Signing in.** In a browser there is no address to choose: the server is
-the one the page came from. The app signs in with `"cookie": true`, and the
-server keeps the token in a cookie, `modulo_session`, out of reach of the
-page's scripts (`HttpOnly`, `SameSite=Strict`, and `Secure` when the page is
-served over HTTPS). The browser sends it with every request, the audio
-player's included, which could not send an `Authorization` header. It lasts
-400 days, the most browsers keep a cookie, counted afresh each time the app
-opens. A request signed in by the cookie that changes anything must carry
-the `X-Modulo-Client` header, which the app sends and a page on another site
-cannot add; without it, it is refused `403` with the code
-`client_header_required`. So is a sign-in asking for the cookie. Signing out
-ends the session and has the browser forget the cookie.
+Open `http://127.0.0.1:4650/`. Serve the app at the root of its origin.
+The browser connects to that server automatically. Flutter resources
+load locally. Missing glyphs can require Google Fonts, and online searches
+and streaming need their respective services.
 
-**What it leaves out.** Nothing is kept in the browser: there are no
-downloads, the library is fetched again when the page is opened again, and
-favorites and plays made while the server cannot be reached are lost if
-the page is closed first. A track the server streams from a source is
-fetched when it is reached, not before. Media keys and the system's media
-controls work through the browser's Media Session. The volume and loudness
-leveling go through the Web Audio API, which can make a track louder as
-well as quieter. Letters the app's font lacks, such as Chinese or emoji,
-come from Google Fonts, so they need the internet.
+The server sets `Cache-Control: no-cache` so browsers revalidate assets
+(304 if unchanged). It serves adjacent `.br` or `.gz` copies when supported.
+Extensionless app routes return `index.html`. The API owns `/api`.
+
+The browser requests `"cookie":true` and receives `modulo_session`
+(`HttpOnly`, `SameSite=Strict` and `Secure` over HTTPS). Cookie requests
+at sign-in and state changes authenticated by cookie require
+`X-Modulo-Client` or return 403 `client_header_required`. Opening the app
+renews the 400-day cookie lifetime. The server expires [sessions](accounts.md#sessions-and-sign-in-limits)
+after 180 days of inactivity. Sign-out ends the session and clears the cookie.
+
+When IndexedDB is available, the browser can retain pages, the queue and
+pending changes across reloads. It has no offline audio downloads. See
+[offline behavior](offline.md) and [browser playback](playback.md).
 
 ## The music folder
 
-The catalog is metadata. The audio available for a track is listed as its
-renditions, best quality first: lossless before lossy, then higher resolution
-or bitrate.
+Modulo scans at startup and on **Scan now**. A rendition is one audio
+file for a track. Lossless files rank first, then resolution or bitrate.
+For each new or changed file the scanner checks tags in this order.
 
-With `MODULO_MUSIC_DIR` set, the folder is scanned at start-up and whenever a
-scan is requested. Each audio file becomes a rendition of a catalog track,
-matched by its tags:
+1. Match a MusicBrainz recording ID.
+2. Match title, disc and track number within the same album title and album artist.
+3. Create catalog records. Untagged files use the filename and “Unknown Artist.”
 
-1. A MusicBrainz recording ID in the tags decides the match on its own.
-2. Otherwise the file matches a track with the same title at the same disc and
-   track number of the same album, where an album is identified by its title
-   and album artist.
-3. Otherwise new catalog entries are created from the tags. An untagged file is
-   named after itself and credited to "Unknown Artist".
-
-Matching is deliberately cautious: when unsure it creates a separate entry
-rather than merging two tracks that might differ. Scanning does not contact
-MusicBrainz. Unchanged files are skipped on later scans, and when a file
-disappears, so do its rendition and any entries that only its tags vouched for.
-A song stays, without audio, if it is someone's favorite, in a playlist or
-played; a scan never touches songs that stream from a link or YouTube Music.
-Hidden files and folders are ignored. What is kept, and for how long, is set
-out in [persistence.md](persistence.md).
+Scans skip hidden paths and unchanged files. They run without a
+MusicBrainz lookup. Removing a file removes its rendition and can remove
+records whose only source was that file. Favorites, playlist entries and
+played songs can remain without audio. Link and YouTube records have
+separate lifetimes. See [retention](persistence.md).
 
 ## Saving into the music folder
 
-With `MODULO_SAVE_TO_MUSIC_DIR=on`, audio the server fetches, from any
-source and for any reason, goes into the music folder instead of the data
-folder, where other players and file browsers see it too:
+Enable `MODULO_SAVE_TO_MUSIC_DIR=on` with a writable `MODULO_MUSIC_DIR`.
+Existing fetched files stay in place. New files use catalog tags for
+title, artist, album, album artist, track, disc, release date and MusicBrainz IDs.
 
-- It is filed as `Album Artist/Album/01 Title.opus`, with the disc first on
-  an album of several (`2-01 Title.opus`), or as `Artist/Title.opus` for a
-  track on no album. A track on several albums is filed under one that
-  someone has in their library, else a studio album over a single or a
-  compilation, else the earliest. Names lose the characters Windows does not
-  allow (`AC/DC` becomes `AC_DC`). A name already taken gets a number:
-  `01 Title (2).opus`. The server never overwrites a file.
-- It is tagged with what the catalog says: title, artist, album, album
-  artist, track and disc number, release date, and MusicBrainz IDs, so a
-  scan, or Picard, or another player, knows exactly what it is.
-- Its rendition is a file of the music folder that remembers the server saved
-  it, so a scan finds it unchanged. When better audio replaces it (see
-  [Upgrades](sources.md#upgrades)), the server deletes it, and the folders it
-  leaves empty. Files the server did not save are never deleted, and they
-  alone are put in each new account's library.
+- Example paths include `Album Artist/Album/01 Title.opus`,
+  `Album Artist/Album/2-01 Title.opus` and `Artist/Title.opus` for a single
+  track without an album. The extension follows the format.
+- For multiple albums, Modulo prefers a saved album, then a studio album
+  over a single or compilation, then the earliest. It replaces invalid
+  Windows filename characters and adds a number on collision.
+- Across drives, Modulo copies to a hidden file before renaming it.
+  A failed write falls back to the data folder and logs the reason.
 
-Where the data and music folders are on different drives, the file is
-copied across under a hidden name and renamed into place, so a scan never
-sees half a file. If the music folder cannot take the file, as when the
-server may not write there, the server keeps it in its own folder as before
-and logs why. Audio fetched before the setting was turned on stays where it
-is.
+Modulo tracks which files it saved. An [upgrade](sources.md#upgrades) can
+delete the previous Modulo copy and empty directories it leaves behind.
+User-supplied files stay in place. Only albums from user-supplied files
+populate new accounts automatically.
 
 ## Administration
 
-Only administrators are offered it, in the account menu and in Settings,
-and the server refuses its requests from anyone else. It is cards: in one
-column on a phone, in two in a wide window.
+Open **Administration** from the account menu or Settings as an
+administrator. Visible pages poll status every five seconds and other
+data every minute. The app rechecks roles on startup, foregrounding and
+opening the account menu.
 
-- **Needs attention**, at the top, only while something is wrong: yt-dlp
-  missing while YouTube Music is on, ffmpeg not running, YouTube Music
-  resting, a scan that stopped early, a disk with less than 5 GB free, or
-  no contact set.
-- **Server:** its version and how long it has run, the versions of yt-dlp
-  and ffmpeg with a way to check again, and how YouTube Music is doing
-  when asked directly. It rests separately for streams and for searches,
-  so it is said for each, with until when.
-- **Library:** how many albums and songs there are and how many have
-  audio, the last scan of the music folder with the files it could not
-  read, **Scan now**, and how far loudness and levels have got.
-- **Fetches and upgrades:** how many wait and are under way in each queue,
-  and the songs that failed lately, by title and artist, with why.
-  **A failed song can be one someone streamed or favorited**: it is named
-  all the same, though never who. Keys and passwords are taken out of the
-  reasons.
-- **Storage:** what the music, fetched audio, pictures, songs being
-  streamed and database take, and how full their disks are.
-- **Cache:** how much audio of songs nobody saved the server keeps, against
-  the room it may take, and four limits stepped in place: how long a
-  streamed song is kept after it last played (6 hours), how long one played
-  three times or more in a month is (30 days), and the room for streamed
-  songs (20 GB) and for pictures nothing saved needs (2 GB). Every hour the
-  server lets go of what is past them, of albums and songs nobody saved or
-  played, whole albums at a time, of upgrades and fetches ended a month
-  ago, and of sign-ins unused for half a year; what is saved is never let
-  go. See [persistence.md](persistence.md).
-- **Accounts:** add one, and from the menu beside anyone's but your own,
-  make them an administrator or no longer, disable or enable the account,
-  reset its password (which lets you sign in as them and see what is
-  private to them), or delete it.
-- **Where audio comes from:** the sources, switched on and off, set up,
-  tried, and dragged into the order they are asked in.
-- **Where metadata comes from:** MusicBrainz, the Cover Art Archive,
-  Wikimedia, ListenBrainz Labs (similar artists), ListenBrainz (radio) and
-  LRCLIB, each with what it gives and where it answers. Any but
-  MusicBrainz can be switched off: the Cover Art Archive and Wikimedia
-  then show only the covers and photos already kept, radio plays from the
-  library and lyrics come only from the music folder. Each can be pointed
-  at a mirror of your own, and tried there. MusicBrainz is the one most
-  worth it: musicbrainz.org takes a request a second from each server, and
-  a search takes several, so a mirror can be asked as many times a second
-  as it can take. Left empty, an address is what the environment variable
-  says, or the service's own.
-- **Contact:** a web or email address where whoever runs the server can
-  be reached. It is sent, in the User-Agent of every request, to
-  MusicBrainz, the Cover Art Archive, Wikimedia, ListenBrainz and LRCLIB,
-  and to nobody else: they ask every client for one, so that they can get
-  in touch about a server that misbehaves rather than block it, and
-  MusicBrainz may slow down a server that names nobody. One set here is
-  sent from the next request on, with no restart, and kept. Empty, what
-  `MODULO_CONTACT` says is sent, and the card says that is where it comes
-  from. It starts empty.
-
-While it is on screen it asks the server how it is every five seconds, and
-for the rest every minute. Under another page, in another section or with
-the app out of sight, it asks nothing. The app learns of being made an
-administrator, or no longer one, when it starts, comes back to the front
-or opens the account menu.
+| Card | What to check |
+|---|---|
+| Needs attention | Missing tools or contact, YouTube Music cooldowns, incomplete scans or less than 5 GiB free. |
+| Server | Version, uptime, yt-dlp and ffmpeg checks, separate YouTube Music retry times for streams and searches. |
+| Library | Album, track and audio counts, unreadable files, **Scan now** and analysis progress. |
+| Fetches and upgrades | Waiting and active jobs, recent failed songs and errors. Includes streamed and favorited songs without requester names. |
+| Storage and Cache | Disk use, space remaining and [cleanup limits](persistence.md). |
+| Accounts | Create or rename accounts. Manage other users' roles, access, passwords and deletion. See [privacy and consequences](accounts.md#account-changes). |
+| Audio sources | Configure, test and reorder [providers](sources.md). |
+| Metadata sources | Configure MusicBrainz, Cover Art Archive, Wikimedia, ListenBrainz Labs, ListenBrainz and LRCLIB. MusicBrainz is required. The public endpoint allows one request per second. Set a higher rate only for a suitable mirror. Wikimedia has a fixed address. |
+| Contact | Set the URL or email sent to those metadata providers. |
+| Public address | Set the external origin for generated links, for example `https://music.example.com`. Configure network access separately. |

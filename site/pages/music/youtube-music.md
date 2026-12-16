@@ -1,61 +1,65 @@
 # YouTube Music and links
 
-Anything you search for in Modulo that isn't in your library can play
-right away. Modulo finds it on MusicBrainz, matches it to a song on
-YouTube Music, and streams it. This is on from the start: the Docker image
-has yt-dlp built in.
+MusicBrainz provides song and album details. When the server needs audio,
+it looks for a match on YouTube Music. Some search results have no
+playable match. YouTube Music is enabled by default in the Docker image,
+which includes yt-dlp.
 
-!!! warning "What you fetch is your responsibility"
-    Check that you're allowed to download the music you play this way,
-    where you live.
+Check that you have permission to download the music you play this way.
 
-## Streaming, then keeping
+## Find and save music
 
-- **A song you play** streams at once, and the server keeps a copy
-  afterward, so it's quick next time.
-- **Songs nobody saved** are kept for 6 hours after they last played, or
-  30 days if played three times in a month, within 20 GB. Change this in
-  **Administration** → **Cache**.
-- **Albums you add, favorites and playlists** keep their copy for good.
-- **Keep on server**, in an album's menu, has the server fetch every song
-  of it now, in the background.
-- **Radio** songs aren't kept unless you favorite them or add their album.
+**Search** also shows songs and albums found only on YouTube Music.
+Choose **Playlists** to search YouTube Music playlists. Open one to play
+it or choose **Save as playlist** to make your own copy.
 
-The copy is the audio YouTube Music has, usually Opus at about 130 kbps.
-For lossless, ask for [better audio](better-audio.md).
+When you stream a song, the server normally saves a temporary copy.
+Saving an album protects existing audio from [cache cleanup](../server/storage.md).
+Choose **Keep on server** to request missing songs in the background.
+Radio normally skips saving audio unless you've favorited the song or
+saved its album. See [what each action does](../use/library.md#play-save-or-download).
 
-## Search finds more than MusicBrainz
+YouTube Music typically provides Opus audio around 130 kbps. To look
+for a higher-quality copy, see [Better audio](better-audio.md).
 
-Under the songs and albums MusicBrainz knows, Search also lists those only
-YouTube Music has, such as game soundtracks and songs their artists put up
-themselves. **Playlists**, the last chip in Search, finds YouTube Music's
-playlists: play one as it is, or save it as yours.
+## Add music from a link
 
-## Adding from a link
+Paste a YouTube, YouTube Music, Bandcamp or SoundCloud link into **Search**.
+On desktop you can also choose **Your library → + → Add from a link**.
+Review the preview (up to 200 songs), then play the music or save it.
+Audio comes from the linked page. If a search matched the wrong recording,
+try a link to the specific version you want.
 
-Paste a link to a song, an album or a playlist on **YouTube**,
-**YouTube Music**, **Bandcamp** or **SoundCloud** into Search, or use **Add
-from a link** under the library's **+**. Modulo reads the page and shows
-what's there, to play or add to your library. Its audio comes from that
-page.
+A [Modulo share link](../use/share-links.md) from your server works
+differently. Adding a shared playlist follows the owner's changes.
 
 ## Keeping yt-dlp current
 
-YouTube changes often, and an old yt-dlp stops working. When songs stop
-playing or fetching with an error from yt-dlp, update it:
+If a single song fails, try another result or a link. If local music
+plays but many online songs fail, check **Administration → Needs attention**
+and **Audio sources → YouTube Music → Check**. Check the installed
+version and any temporary service errors.
+
+When the error points to yt-dlp, update it in the running container.
 
 ```bash
 docker compose exec server yt-dlp -U
 ```
 
-That lasts until the container is replaced. To keep it, move to a newer
-image, a new release's or one you build: each build takes the latest
-yt-dlp.
-In **Administration** → **Audio sources**, YouTube Music's **Check** says
-which version the server has.
+Repeat **Check** and try playback again. The update survives a restart
+but disappears when you replace the container. For a lasting update,
+[upgrade the image](../server/upgrading.md) or rebuild it.
 
-## Turning it off
+If yt-dlp reports a missing JavaScript runtime, follow the
+[local build instructions](../start/server.md#build-it-yourself) to set
+`MODULO_IMAGE=modulo-server:local`, then build with Deno.
 
-An administrator can switch YouTube Music off in **Administration** →
-**Audio sources**. Modulo then plays only the music folder and
-what other sources fetch.
+```bash
+docker compose build --build-arg DENO=on
+docker compose up -d
+```
+
+## Disable YouTube Music
+
+Turn off YouTube Music under **Administration → Audio sources**.
+Existing server copies and local files remain playable.

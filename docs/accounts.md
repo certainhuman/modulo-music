@@ -1,113 +1,102 @@
 # Accounts and privacy
 
-Who can do what on a server, what is kept of each person, and who can see it.
+Under `/api/v1`, setup and sign-in are public. Other endpoints require
+an active session. The web app, `/health`, [public links and embeds](sharing.md)
+are separate. See the [API](api.md) for request fields and errors.
 
-Everything except the health check, first-time setup and signing in needs an
-account.
+## Roles
 
-- **First run.** A new server has no accounts. The first person to open the
-  app against it is asked to create one, and that account is the
-  administrator. Do this before putting the server on a network: until it is
-  done, anyone who can reach the server can claim it.
-- **Signing in** returns a token, which the client sends with every request
-  as `Authorization: Bearer <token>`. Tokens last until the device signs out,
-  the account is deleted or disabled, or its password is changed on another
-  device or reset. A web browser is given its token in a cookie instead; see
-  [Web app](server.md#web-app).
-- **Administrators** run the server from Administration in the app (see
-  [Administration](server.md#administration)): they add and delete accounts,
-  make others administrators or no longer, disable accounts, reset passwords,
-  set up the sources of audio and start scans of the music folder. Everyone
-  else can browse, search, import, ask for audio to be fetched, and play.
-- **There is always an administrator.** Nobody can delete, demote or disable
-  the account they are signed in with. Adding an account, or changing,
-  deleting or resetting the password of another, only takes effect if
-  whoever does it is still an administrator at that moment. So two
-  administrators removing each other at once leave one of them, first-time
-  setup never opens again, and one who has just been removed cannot finish
-  making themselves a new account.
-- **A disabled account** is signed out everywhere and cannot sign in: with
-  the right password it is answered `403` with the code `account_disabled`,
-  with a wrong one as any other wrong password is. Nothing of its own is
-  deleted, and all of it is there again when an administrator enables it.
-- **A reset password** is for someone who has forgotten theirs: the account
-  is signed out everywhere. **An administrator who resets someone's password
-  can then sign in as that person and see their private library,
-  favorites, playlists and plays**, so make administrators only of people
-  you would trust with that. Your own password is changed only with the
-  current one.
-- **What is stored.** Passwords are stored only as Argon2id hashes, and
-  tokens only as SHA-256 hashes.
-- **What is whose.** The catalog and its audio are shared by everyone on the
-  server. Each account has its own library over it: the albums saved and the
-  artists followed. The music folder's albums are in everyone's, new accounts
-  included; anyone can take them out of their own. Libraries, favorites,
-  playlists and what you have played belong to one account: nobody else can
-  see or change them unless you share a playlist with them, with two
-  exceptions for administrators. One who resets your password can sign in as
-  you and see all of them, and administrators see which songs failed to fetch,
-  which can include one you streamed or favorited (see below). They go when
-  the account is deleted. A playlist's name is unique within its account,
-  whatever its case.
-- **What is kept of what you play.** For each song you play: which, when,
-  for how long, and whether it ran to its end, was skipped or was stopped;
-  how far your clock was from UTC, so the hour is yours; what you played
-  it from (an album, a playlist, radio and so on) and as part of which
-  album; whether it played in a listen party; and the name and kind of
-  the device that played it. A song left before it counts as played is
-  kept as a skip, with when, for how long and from what. All of it is
-  yours alone, as your plays are, and goes with the account.
-- **What is kept of what you bring in.** From another service's export (see
-  [Bringing in from another
-  service](listening.md#bringing-in-from-another-service)) the app sends the
-  server only the plays and the lists in it: for a play, the song's title,
-  artist and album as the export names them, the service's own ID for the
-  song, when it was played, for how long, how it ended, the offset from UTC
-  and the kind of device, as far as the export says; for a list, its name and
-  the songs, albums or artists in it. The file itself never reaches the
-  server, and nothing else in it does: not the addresses it was listened from,
-  not the account's name there. Imported plays are yours alone, as plays here
-  are, shown to no administrator, and go with the import when you remove it,
-  or with the account.
-- **What is told of what you play.** How often you have played a song, an
-  album or an artist, what your last weeks held, and the look back at a year
-  (see [Listening statistics](listening.md#listening-statistics)) are worked
-  out from your plays, here and brought in, and answered only to you: no other
-  account can ask for them, and no administrator is shown them. Of all that
-  only a year's summary is kept, once the year has been over two weeks, with
-  whether you have opened it and which playlist you made of it. It goes with
-  the account. The playlist is yours like any other, seen by nobody unless you
-  share it.
-- **What administrators see of people:** each account's name, role, when it
-  was made, how many devices are signed in to it and when one was last
-  heard from. **They also see which songs failed to fetch or upgrade, by
-  title and artist, with why and when. That can include something someone
-  streamed or favorited**, as the server fetches a copy of those, **though
-  never who.** Songs waiting to be fetched are only counted, since one is
-  queued as soon as it streams, and the server's log is not shown.
-- **Sharing playlists.** A playlist's owner can share it with others on the
-  server, each either to listen to or also to change its tracks (add,
-  remove, move). Only the owner can rename or delete it, or change whom it
-  is shared with; administrators are no exception. Someone it is shared
-  with can stop seeing it, and can save a copy of their own. Anyone signed
-  in can list the other accounts' usernames, to share with them.
-- **Sharing collections.** A collection's owner chooses what everyone on
-  the server may do with it (nothing, listen, or also change what is in
-  it), and anyone's own level over that, including keeping one person out.
-  Only the owner renames or deletes it, or says who may do what. **A
-  playlist its owner puts in a collection can be played by everyone who
-  can see the collection** (not changed; they can save a copy), for as long
-  as it is in there and its owner can see the collection too. A playlist
-  put in by anyone else shows only to those it is shared with otherwise,
-  so nobody can pass someone else's playlist on. Someone a collection is
-  shared with can stop seeing it.
+The first account is an administrator. Create it on a trusted network
+before making the server public. Setup closes after the first account.
 
-- **Wrong passwords.** After 5 wrong passwords for one username from one
-  address, or 20 for any usernames from one address, each further attempt
-  has to wait twice as long as the one before, up to 15 minutes. Until then
-  it is answered `429` with the code `too_many_attempts` and a `Retry-After`
-  header, without the password being checked, even if it is right. Checking
-  the current password when changing it counts the same way. Accounts are
-  never locked: guessing from one address does not stop the owner signing
-  in from another. The counts are forgotten an hour after the last wrong
-  password, and when the server restarts.
+All accounts can browse the catalog, search, play music, import data,
+request audio and share music. Administrators also manage accounts,
+configure sources, start library scans and manage everyone's public
+links. See [Administration](server.md#administration).
+
+## Account changes
+
+| Action | Effect |
+|---|---|
+| Create | Administrators set the username, password and initial role. New accounts see albums scanned from user-supplied files. |
+| Rename | Administrators can rename any account, including their own. Sessions, data and account picture stay the same. |
+| Change role | An administrator can grant or remove another account's administrator access. An indefinite share link requires its creator to remain an administrator. |
+| Disable | Ends all sessions and revokes public links. Re-enabling restores access to saved data. Revoked links stay revoked. Sign-in with the correct password returns 403 `account_disabled` while disabled. |
+| Change own password | Requires the current password. Other sessions end. |
+| Reset another account's password | Administrators can set a new password without the old one. All sessions end. The administrator can then sign in as that person and see their private data. |
+| Delete | Removes the account and its personal data. Shared catalog records and audio still in use by other accounts remain. |
+
+An administrator cannot delete, disable or demote their own account.
+The database checks the acting administrator's authority at write time.
+Concurrent changes cannot remove the last administrator or reopen setup.
+
+## Who can see your data
+
+| Data | Visibility in Modulo |
+|---|---|
+| Account names | All signed-in users can list names to choose recipients. |
+| Library, favorites, play history and statistics | Your account. Sharing music grants no access to your other data. |
+| Playlists and collections | Owners and people with access, as described below. |
+| Account role, disabled status, creation date, signed-in device count and last activity | Administrators. |
+| Failed audio requests | Administrators see the title, artist, time and error, including failures for streamed or favorited songs. The report omits the requester. Pending fetches appear as counts. |
+| Public link records | The creator and administrators can see the item and usage counts, change expiration or revoke access. Administrators can see the creator's name. |
+| Public link contents | Anyone with the URL can access the linked music and download available files. |
+
+These are app permissions. The machine operator controls the database
+and its backups. Grant administrator access only to people you trust.
+
+## Sharing playlists
+
+Playlist names are unique within an account regardless of case. The owner
+controls the name, deletion and permission list. **Can listen** permits
+playback and saving an independent copy. **Can change** also permits
+adding, removing and moving songs. Recipients can leave a shared playlist.
+
+Anyone who can view a playlist can issue a [public link](sharing.md),
+including a listener. The link follows edits and requires the creator to
+retain access. A signed-in user who [follows a playlist from a link](catalog.md#adding-a-share-link)
+retains that access when the link expires. The owner can remove them.
+
+## Sharing collections
+
+The owner sets a default of no access, listen or change for everyone and
+can override it per account, including denying access. Only the owner can
+rename, delete or change permissions. Recipients can leave.
+
+A playlist added by its owner becomes playable and copyable by everyone
+with collection access. This grants no editing rights to the playlist.
+The grant lasts while the playlist is in the collection and its owner can
+still see the collection. Adding another person's playlist grants no new
+access to it.
+
+## Listening records
+
+The server records time, duration, ending, UTC offset, source, album,
+party role and device information when available. Skips carry less detail.
+Local plays can affect aggregate popularity and recommendations. Personal
+statistics and year summaries are available only to the signed-in account.
+A playlist saved from a year has ordinary playlist permissions.
+
+## Imports
+
+The app parses exports locally and sends selected lists and listening
+records, including song identifiers and names, timestamps, durations and
+device types when available. It omits the original archive, source account
+name and listening IP addresses. Removing an import deletes its history.
+The items it added to the library remain. See [Listening](listening.md)
+and [retention](persistence.md).
+
+## Sessions and sign-in limits
+
+The server stores Argon2id password hashes and SHA-256 token hashes.
+Installed clients send `Authorization: Bearer <token>`. The
+[web app](server.md#web-app) uses a cookie. A session ends on sign-out,
+revocation or deletion, or after 180 days without activity.
+
+Five failures for one username from an IP address, or 20 across usernames
+from that address, trigger a delay. Further failures double the delay up
+to 15 minutes. During the delay even a correct password receives 429
+`too_many_attempts` and `Retry-After` before password verification.
+Checking a current password during a change uses the same limits. A
+different IP can still sign in. Counts expire an hour after the last
+failure or on server restart.

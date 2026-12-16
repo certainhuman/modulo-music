@@ -1,47 +1,35 @@
-# Devices
+# Play on another device
 
-Every device signed in as you can see what the others play, control them,
-and move the music between them.
+Sign in to the same account on both devices. Open **Devices** from the
+player bar, the full player on a phone or the account menu. To listen
+with other accounts, [start a listen party](parties.md).
 
-<div class="shots" markdown>
-![Devices beside the library: this device at the foot, the others around it, each with the cover of what it has, and the Devices button lit in the player bar](../images/devices-desktop.webp){ loading=lazy }
-</div>
+![This computer is selected in Devices. Living room is offline.](../images/devices-desktop.webp){ .shot loading=lazy }
 
-Open **Devices**: by the volume in the player bar, at the foot of the full
-player on a phone, or in the account menu. This device is at the foot, and
-your others are around it, each with the cover of what it has.
+## Control or move playback
 
-- **Control one:** tap it. The player becomes its remote: play, pause,
-  skip, seek, the queue, the volume and playing something new all happen
-  there. A line joins it to this device. Tap this device to stop.
-- **Move the music:** drag the cover from one device onto another. The
-  music carries on there from the same moment: nothing is missed or heard
-  twice.
-- **Play something on a device:** on a computer, drag a song, an album or
-  a playlist from the page onto a device, in the room or in the player
-  bar, which shows the devices while you drag. It plays there, with
-  **Undo**. Hold ++shift++ to add it to that device's queue instead.
-- **More:** right-click or hold a device for what else it can do: play its
-  song here, play yours on it, cancel a move, or take a device that's off
-  out of the list until it's back.
+- **Control another device** — select it. Playback, volume and queue
+  controls now affect that device. Select **This device** to stop
+  controlling it. Its music keeps playing.
+- **Move playback** — drag the cover from one device onto another. The
+  destination takes over the song and replaces its queue. The original
+  device keeps playing if the move fails. For very long queues, only
+  the portion around the current song transfers.
+- **Start new music** — on desktop, drag a song, album or playlist onto
+  a device in the panel or player bar. Use **Undo** to reverse it.
+  Hold ++shift++ while dropping to append to that device's queue.
 
-Open Modulo on your computer while your phone plays, and the player bar
-shows what the phone is playing. Open the devices from there to carry on
-here.
+Right-click or press and hold a device for more actions, including
+**Cancel moving**. **Remove until it's back** hides an offline device
+until it reconnects. It stays signed in.
 
-## Device names
+Rename a device under **Settings → This device → Device name**.
 
-A device is named after the computer or phone, or the browser.
-**Device name**, under Account in Settings, renames it.
+## If a device doesn't respond
 
-## Good to know
+Open Modulo on the destination device. Android may suspend an idle app,
+and mobile browsers may suspend background tabs. If a browser blocks
+playback, interact with the tab first.
 
-- **Phones sleep.** On Android, music can move to a phone with its screen
-  off while Modulo has music of its own there, paused or playing. A phone's
-  browser puts Modulo to sleep once it's out of sight: the device says
-  "Asleep: open Modulo on it to play there".
-- **A browser tab** can only start playing by itself once it's been clicked
-  since it loaded. Browsers won't play sound otherwise.
-- **It needs the server.** Offline, only this device shows.
-
-To listen along with other people, start a [listen party](parties.md).
+Remote control requires a connection to the server. If the other device
+disconnects, choose **Stop controlling** before playing music locally.

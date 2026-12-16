@@ -1,36 +1,39 @@
-# Reach it from outside
+# Access Modulo away from home
 
-At home, `http://<your server>:4650` is enough. To listen anywhere else,
-put HTTPS in front of the server. Pick one:
+[Create the first administrator account](first-sign-in.md) and check that
+you can play music on your home network before setting up remote access.
 
-- **Cloudflare Tunnel**: no open ports, no certificate to look after. Needs
-  a domain on Cloudflare.
-- **A reverse proxy** such as Caddy or nginx: needs a domain pointing at
-  your home, and ports 80 and 443 open on your router.
-- **A VPN** such as Tailscale or WireGuard: only your own devices reach
-  it. Nothing to change on the server.
+- **Private access** — connect your devices to a VPN such as Tailscale
+  or WireGuard. Use the server's VPN address. Anyone opening a share
+  link must also be able to reach that address.
+- **Public HTTPS address** — use a Cloudflare Tunnel or a reverse proxy.
+  This lets people open public share links without joining your VPN.
 
-!!! warning "Create your account first"
-    Before the server is reachable from the internet, make sure its first
-    account exists. Until then, anyone who finds it can claim it.
+Serve the web app at the root of a hostname such as
+`https://music.example.com/`. A subpath such as `/music/` won't work.
+Plain HTTP alone does not encrypt your sign-in.
 
 ## Cloudflare Tunnel
 
-`cloudflared` connects out to Cloudflare and passes visits to your
-hostname on to Modulo. Run it beside the server, in the same
-`compose.yaml`, at a fixed address:
+Use a domain on Cloudflare. Create a tunnel and set its public hostname
+to route to `http://server:4650`. The example runs `cloudflared` beside
+Modulo on a dedicated Compose network. It needs no inbound router ports.
+
+Save the token as `TUNNEL_TOKEN` in your private `.env` file. Merge these
+keys into the existing Compose file. Keep the existing server image,
+volumes and other environment entries. Replace an existing
+`MODULO_TRUSTED_PROXIES` entry only if this is your sole proxy.
 
 ```yaml
 services:
   server:
-    # ...as before, and:
     environment:
       MODULO_TRUSTED_PROXIES: 172.30.46.10
   cloudflared:
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate run
     environment:
-      TUNNEL_TOKEN: <your tunnel's token>
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     restart: unless-stopped
     networks:
       default:
@@ -43,75 +46,91 @@ networks:
         - subnet: 172.30.46.0/24
 ```
 
-1. In Cloudflare's dashboard, create a tunnel and copy its token.
-2. Add a public hostname, such as `music.example.com`, pointing at
-   `http://server:4650`.
-3. `docker compose up -d`.
+If the subnet overlaps an existing network, choose a free subnet and
+update both occurrences of the tunnel address. For tunnel-only access,
+remove the server's `ports` mapping. Run `docker compose up -d`.
 
-`MODULO_TRUSTED_PROXIES` tells Modulo to believe `cloudflared` about who is
-visiting, so its limit on wrong passwords applies to each visitor, not to
-everyone at once. If Docker says the address range is taken, pick another
-free `/24` and change all three addresses.
+If `cloudflared` runs elsewhere, point it at a server address reachable
+from that machine and [identify its proxy address](#verify-the-proxy-address).
 
-??? note "`cloudflared` running somewhere else"
-    Point the public hostname at `http://<your server>:4650`. To find which
-    address its requests come from, sign in once through the hostname with
-    a wrong password: the server's log then says `sign-in with a wrong
-    username or password address=…`. Put that address in
-    `MODULO_TRUSTED_PROXIES`.
+## Reverse proxy on the Docker host
 
-## Caddy
+Point your domain to your home network. Route HTTPS traffic on port 443
+to the proxy and allow port 80 if your certificate setup needs it.
+Replace the existing server port mapping with this one so the host
+publishes Modulo only on loopback. Run `docker compose up -d`.
 
-[Caddy](https://caddyserver.com) gets and renews a certificate by itself.
-For a domain that points at your home, the whole `Caddyfile` is:
+```yaml
+services:
+  server:
+    ports:
+      - "127.0.0.1:4650:4650"
+```
+
+### Caddy
+
+[Caddy](https://caddyserver.com) can obtain and renew the certificate.
+Use your domain in the `Caddyfile`.
 
 ```
 music.example.com {
-	reverse_proxy 127.0.0.1:4650
+    reverse_proxy 127.0.0.1:4650
 }
 ```
 
-## nginx
+### nginx
 
-With a certificate you already have:
+Use your hostname and certificate paths. Place the map in the `http`
+context. Devices and listen parties need the WebSocket upgrade headers.
 
 ```nginx
+# In the http context, outside the server block
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name music.example.com;
     ssl_certificate     /etc/ssl/music.example.com/fullchain.pem;
     ssl_certificate_key /etc/ssl/music.example.com/privkey.pem;
-    proxy_read_timeout 120s;
 
     location / {
         proxy_pass http://127.0.0.1:4650;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 120s;
     }
 }
 ```
 
-## With a proxy on the same machine
+## Verify the proxy address
 
-So that nothing reaches Modulo except through the proxy, publish its port on
-loopback only, and trust Docker's own network, which the proxy's visits
-arrive from:
+Modulo uses client addresses to limit failed sign-ins. If all requests
+appear to come from the proxy, one user's failures can delay everyone.
 
-```yaml
-    ports:
-      - "127.0.0.1:4650:4650"
-    environment:
-      MODULO_TRUSTED_PROXIES: 172.16.0.0/12
-```
+Before configuring trust, try one incorrect password through the public
+address. Find `sign-in with a wrong username or password` in the server log.
+Verify that the logged address belongs to the proxy or its Docker gateway.
+Set `MODULO_TRUSTED_PROXIES` to that address only if connections from it
+come exclusively through a proxy you control. Docker's gateway may differ
+from `127.0.0.1`. Avoid trusting an entire private network.
 
-Only trust that range when the port is on loopback only: otherwise anyone
-on it could pretend to be someone else.
+Apply the change, repeat the test and check that the log shows your
+client's address.
 
-## Then
+## Test remote access
 
-- Sign in with `https://music.example.com` in the apps.
-- Set **Administration** → **Public address** to `https://music.example.com`
-  (or `MODULO_PUBLIC_URL`), so [share links](../use/share-links.md) use it.
-- The web app must be at the root of its address: `https://music.example.com/`,
-  not `https://example.com/music/`.
+1. Turn off Wi-Fi on your phone. Connect to your VPN if you use one.
+2. Sign in with the remote address and play a song. Check **Devices**
+   with a second client to verify the live connection.
+3. For [share links](../use/share-links.md), set **Administration → Public
+   address** to the URL recipients can reach. This setting changes the
+   URLs Modulo generates. It doesn't configure network access.
+4. Open a new link in a signed-out browser. If you use listen parties,
+   try a guest link too.

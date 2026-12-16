@@ -3,113 +3,105 @@
 ## Connecting
 
 ??? question "The app can't reach the server"
-    - Use the address with its port: `http://192.168.1.20:4650`.
-    - Check the server is up: `docker compose ps` says `healthy`, and
-      `http://<server>:4650/health` answers in a browser.
-    - A firewall on the server's machine may block port 4650.
-    - From outside your home, the plain address won't work: see
-      [Reach it from outside](start/outside.md).
+    1. Run `docker compose ps` on the host. Look for `healthy`. If startup
+       failed, check `docker compose logs server`.
+    2. On the host, open `http://localhost:4650/health`. Look for
+       `"status":"ok"`. Use your configured port if you changed it.
+    3. From the affected device, try the server's network address,
+       for example `http://192.168.1.20:4650/health`. If only this test
+       fails, check the address, port mapping and firewall.
+    4. For a proxy or VPN, test its address and follow the
+       [remote access checks](start/outside.md#test-remote-access).
 
 ??? question "My iPhone can't reach a server at home"
-    iOS asks once whether Modulo may find devices on your local network.
-    If you said no, turn it on in **Settings** → **Privacy & Security** →
-    **Local Network** → **Modulo**.
+    Enable **Settings → Privacy & Security → Local Network → Modulo** on
+    the phone.
 
-??? question "Everyone gets “too many attempts” at once"
-    Behind a reverse proxy or a Cloudflare Tunnel, every visit seems to come
-    from the proxy, so one person's wrong passwords slow everyone down. Set
-    `MODULO_TRUSTED_PROXIES` to the proxy's address: see
-    [Reach it from outside](start/outside.md).
+??? question "Everyone gets “too many attempts”"
+    A proxy can make all sign-ins appear to come from one address.
+    [Verify the proxy address](start/outside.md#verify-the-proxy-address)
+    before changing `MODULO_TRUSTED_PROXIES`.
 
-??? question "Share links point at the wrong address"
-    Set **Administration** → **Public address** to the address people use
-    from outside, such as `https://music.example.com`.
+??? question "The web player works but Devices or parties don't"
+    Check that your proxy forwards WebSocket connections. See the
+    [nginx example](start/outside.md#nginx). Open Modulo on both devices
+    and check that they can reach the same server.
+
+??? question "Share links use the wrong address"
+    Set **Administration → Public address** to the URL recipients can
+    reach, then create a new link. See [remote access](start/outside.md).
 
 ## Playing
 
-??? question "Songs I search for won't play"
-    YouTube changes often, and an old yt-dlp stops working. Update it:
-
-    ```bash
-    docker compose exec server yt-dlp -U
-    ```
-
-    **Administration** → **Needs attention** says when yt-dlp is missing or
-    YouTube Music is turning the server away for a while. If yt-dlp says it
-    needs a JavaScript runtime, [build the image
-    yourself](start/server.md#build-it-yourself) with Deno:
-
-    ```bash
-    docker compose build --build-arg DENO=on && docker compose up -d
-    ```
+??? question "Songs from Search won't play"
+    Try a local song and another search result. A single result may have
+    no matching audio. If many online songs fail, check
+    [YouTube Music and yt-dlp](music/youtube-music.md#keeping-yt-dlp-current).
 
 ??? question "Search is slow"
-    MusicBrainz lets each server ask once a second, and a search takes a few
-    questions. Set a contact in **Administration** → **Contact**, or
-    MusicBrainz may slow Modulo down further. If you run your own
-    MusicBrainz mirror, point **Metadata sources** at it.
+    One search may need several MusicBrainz requests. Modulo normally
+    spaces them a second apart. Set **Administration → Contact**. If you
+    run a MusicBrainz mirror, configure it under **Metadata sources**.
 
-??? question "Music doesn't move to my phone"
-    Android puts Modulo to sleep soon after it leaves the screen, unless it
-    has music of its own there, paused or playing. Open Modulo on the phone,
-    or play something there first.
+??? question "Playback won't move to my phone or browser"
+    Open Modulo on the destination phone and try again. If a browser
+    blocks playback, interact with the destination tab first.
+    See [Devices](use/devices.md).
 
-??? question "A browser tab doesn't start playing when I move music to it"
-    Browsers only play sound in a tab you've clicked since it loaded. Click
-    anywhere in it once.
+??? question "A download is waiting"
+    Open **Settings → This device**. Check your download limit and
+    **Download only on Wi-Fi**. If the server has no audio yet, check the
+    album for a pending or failed fetch. See [Offline](use/offline.md).
 
 ??? question "The volume jumps between songs"
-    Turn on **Even out volume** in Settings. New songs are measured in the
-    background, so the first play of a song may be a little off.
+    Enable **Settings → Playback → Even out volume**. Modulo measures new
+    files in the background, so the first play may sound different.
 
 ## My music
 
-??? question "My music folder's files don't show"
-    - Press **Administration** → **Library** → **Scan now**. It lists files
-      it couldn't read.
-    - The server's user (`MODULO_UID`) must be able to read the folder.
-    - Files are grouped by their tags. Untagged files show by file name,
-      under "Unknown Artist". [MusicBrainz Picard](https://picard.musicbrainz.org)
-      tags them well.
+??? question "My files don't appear"
+    Choose **Administration → Library → Scan now** and check for unreadable
+    files. Verify the folder mounted at `/music` and the server user's read
+    permissions. Check [file types and tags](music/music-folder.md) if only
+    some albums are missing.
 
-??? question "The server says “permission denied” on `/data`"
-    The folder mounted at `/data` must belong to the user the server runs
-    as: `1000:1000` unless you set `MODULO_UID` and `MODULO_GID`, or
-    `568:568` on TrueNAS. Create the folder before starting the server: one
-    Docker creates belongs to root.
+??? question "The server reports permission denied on /data"
+    The server needs write access to the folder mounted at `/data`.
+    Check the user and group IDs, normally `1000:1000` or `568:568` in
+    the TrueNAS example. Create host folders before starting the container.
 
-??? question "The server is using a lot of disk"
-    Songs streamed but not saved are kept up to 20 GB, pictures up to 2 GB.
-    Lower them in **Administration** → **Cache**. **Administration** →
-    **Storage** shows what takes what.
+??? question "The server is running out of disk space"
+    Open **Administration → Storage**. If temporary audio or artwork is
+    taking too much space, lower the limits under **Cache**.
+    [Storage and retention](server/storage.md) explains what cleanup skips.
 
 ## Accounts
 
 ??? question "I forgot my password"
-    Ask an administrator to reset it in **Administration** → **Accounts**.
-    Make a second administrator early, so the two of you can reset each
-    other.
+    Ask another administrator to use **Administration → Accounts → Reset
+    password**. This signs you out everywhere. The in-app reset requires
+    another administrator.
 
-??? question "How do others sign up?"
-    They don't: an administrator adds their account. See
-    [Accounts](server/accounts.md).
+??? question "How do I sign up?"
+    Ask the person who runs the server to [create an account](server/accounts.md)
+    and give you the server address.
 
 ## The apps
 
-??? question "macOS says Modulo can't be opened"
-    It isn't signed by a developer Apple knows. See
-    [Install the apps](start/apps.md) for how to open it anyway.
+??? question "macOS won't open Modulo"
+    Review the first-launch instructions under [Install the apps](start/apps.md).
 
-??? question "Modulo on my iPhone won't open"
-    With a free Apple ID, SideStore must refresh it every 7 days. Open
-    SideStore and press **Refresh All**. Nothing is lost.
+??? question "Modulo won't open on my iPhone"
+    If the app signature expired, open SideStore, select **Refresh All**
+    and reopen Modulo.
 
 ??? question "The Linux app won't start"
-    It needs libmpv: `sudo apt install libmpv-dev mpv`. Start it from a
-    terminal to see what's missing.
+    Start it from a terminal to see which libraries are missing. On Debian
+    or Ubuntu, install libmpv with `sudo apt install libmpv-dev mpv`.
 
-## Something else
+## Report a problem
 
-Report a problem, or ask, on
-[GitHub](https://github.com/certainhuman/modulo-music/issues). For the
-Windows or Linux app, a [log](start/apps.md#keeping-a-log) helps.
+Include the app and server versions, platform, steps to reproduce and
+exact error in your [GitHub issue](https://github.com/certainhuman/modulo-music/issues).
+On Windows or Linux you can include a [log excerpt](start/apps.md#keeping-a-log).
+Remove private paths, addresses, links and credentials before posting.

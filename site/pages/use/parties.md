@@ -1,48 +1,45 @@
 # Listen parties
 
-A listen party is other people's devices playing what yours plays, in step:
-the same song, the same moment, paused when you pause. It's for listening
-together in different rooms, or the same room on several speakers.
+A listen party lets several people hear the same music together. The host
+chooses who can add songs or control playback. Each listener needs access
+to the server, and the server must be able to play the songs.
 
-<div class="shots" markdown>
-![Hosting a listen party on a phone: its code, a link to share, what everyone can do, and who's listening](../images/party-phone.webp){ loading=lazy }
-</div>
+![Party host with Listen selected and three participants, one away](../images/party-phone.webp){ loading=lazy }
 
-Open **Listen party**: by **Devices** in the full player, in the player bar
-where there's room, or in the account menu.
+Open **Listen party** from the account menu or beside **Devices** in
+the full player.
 
-## Hosting
+## Host a party
 
-1. Under **Listen together**, press **Start**. You get a code of six
-   letters and digits, such as `ABC 234`, with a button to copy it.
-2. Give the code to others on the server.
-3. Under **Everyone can**, choose what they may do besides listen:
-   **Listen** (only you change the music), **Add songs** (they can add to
-   the queue) or **Control** (they can skip, pause and change the queue).
+1. Under **Listen together**, select **Start**.
+2. Give the six-character code, such as `ABC 234`, to other people with
+   accounts on your server.
+3. Under **Everyone can**, choose a permission level.
 
-The party lists who's listening, and who's away. **End** ends it for
-everyone. A party also ends when you sign out or have been away a minute.
+| Permission | What listeners can do |
+|---|---|
+| **Listen** | Listen and pause their own playback |
+| **Add songs** | Also add songs to the queue |
+| **Control** | Skip, pause and change the queue for everyone |
 
-## Joining
+**End** ends the party for everyone. A party also ends when the host
+signs out or disconnects for a minute, or when the server restarts.
 
-Under **Listen together**, type the party's code. Your device plays what the
-host plays, in step, until you press **Leave**. Pausing pauses only you:
-play again to catch up. Your volume is always your own.
+## Join with a code
 
-## Inviting people without an account
+Enter the code under **Listen together**. In **Listen** or **Add songs**
+mode, pausing affects only you. Press play to catch up. With **Control**,
+pausing affects everyone. Volume is always local. Select **Leave** to
+stop following the host.
 
-**Share**, beside **Link**, copies a link to the party. Anyone who opens it
-listens along in a browser, without an account. They see what plays and
-what's next, and can't change anything. Up to 20 can listen by one link.
-**Stop** takes the link back; it also ends with the party.
+Modulo adjusts playback to keep listeners in sync. Network conditions
+and each device's audio output can affect timing.
 
-## How close is in step?
+## Invite guests without accounts
 
-Devices keep within about a millisecond of the host, allowing for each
-one's own audio delay: close enough for speakers in one room. Browsers keep
-as close as they can tell: in Chrome, within a millisecond too. A device
-that falls out of step speeds up or slows down very slightly until it's
-back, which you won't hear.
+Select **Share** beside **Link**. Anyone who opens the link can listen
+in a browser and see upcoming songs. Guests can't control the party.
+Up to 20 guests can listen through one link at a time.
 
-Everyone listening needs to reach the server, and the songs need to be ones
-the server can stream.
+**Stop** revokes the guest link while the party continues for signed-in
+listeners. Ending the party also ends the link.

@@ -1,51 +1,55 @@
-# Offline
+# Offline listening
 
-Download albums and playlists to play them without the server: on a plane,
-underground, or when the server is off. The apps for Windows, macOS, Linux,
-Android, iPhone and iPad download; the web app doesn't.
+Use an installed app to download music. The web app needs the server to
+play audio. Sign in while connected before you go offline.
 
-## Downloading
+## Download music
 
-- **An album or a playlist:** **Download** on its page.
-- **A collection:** **Download** on its page keeps everything in it.
-- **Every favorite:** **Download** on Favorite songs, or **Download
-  favorites** in Settings.
+Select **Download** on an album, playlist, collection or **Favorite songs**.
+Downloading an album adds it to your library. Downloaded playlists and
+collections follow changes when you reconnect.
 
-Downloads are the server's best copy as it is, so a lossless album takes
-lossless room. Songs the server doesn't have yet download once it gets them,
-even with the page closed. A download cut short carries on where it
-stopped, after the app restarts too. On Android, iPhone and iPad, downloads
-carry on with the app in the background.
+The app saves the best available server copy. See how a download differs
+from [saving music on the server](library.md#play-save-or-download). Lossless files usually take
+more space. **Streaming quality** doesn't reduce download size. If the
+server needs to fetch a song, the download waits for it. Interrupted
+downloads resume when possible, including after restarting the app.
 
-When the server gets a better copy, as after an [upgrade](../music/better-audio.md),
-opening the album downloads that one in place of the old.
+On Android and iOS the system can continue downloads in the background.
+With a download limit set, the app schedules one song at a time. Reopen
+it to continue the queue if you closed it.
 
-A downloaded song plays from the device, online or not, and so do its
-lyrics and cover.
+## Before disconnecting
+
+Check **Settings → This device → Downloads** for space and progress.
+Use **Only downloads** in your library to check what you have. A partly
+downloaded album may still have songs waiting for audio.
+
+- **Download limit** pauses new downloads at the limit. Raise it or remove
+  downloads to make room.
+- **Keep upcoming songs** temporarily stores upcoming and recently played
+  songs. This cache can change. Download music you want for a trip.
+- **Download favorites** keeps your favorites on this device.
+- **Download only on Wi-Fi** delays phone downloads until Wi-Fi is
+  available. Streaming can still use mobile data.
 
 ## Without the server
 
-When the app can't reach the server, a strip at the top says so. The
-library shows what's downloaded, and it plays from there. Favorites and
-playlists you've opened show as last seen, and play as far as they're
-downloaded. Hearts still work: they're sent when the server is back.
+The app shows an offline banner. You can play available songs and view
+cached pages, covers and lyrics. Modulo skips unavailable songs. Online
+search and playlist edits require the server.
 
-The app looks for the server again on its own, and at once when you press
-**Try again**. Searching, and changing playlists, need the server.
+Plays and favorite changes sync when you reconnect. The app retries
+automatically, or select **Try again**. Downloaded songs play from the
+device even when online. After an [audio upgrade](../music/better-audio.md),
+open the album while online to replace your downloaded copy.
 
-## Settings for this device
+## Remove downloads
 
-Under **On this device** in Settings:
+Use the download control on the item or remove all downloads under
+**Settings → This device → Downloads**. Songs still needed by another
+download stay on the device.
 
-- **Downloads**: how many songs and how much room, and a way to remove them
-  all.
-- **Download limit**: past it, new downloads wait until you raise it or
-  remove something.
-- **Keep upcoming songs**: the next few songs in the queue, and recent
-  ones, kept so they play without signal too.
-- **Download favorites**: every favorite song, here too.
-- **Download only on Wi-Fi** (on a phone): downloads wait for Wi-Fi.
-  Streaming works on any network.
-
-Signing out keeps your downloads for 30 days, in case you sign in again
-with the same account.
+Signing out stops transfers. Downloads remain for up to 30 days for
+the same account. Signing in with another account removes them sooner
+and discards unsent plays and favorite changes.

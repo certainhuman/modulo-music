@@ -1,66 +1,60 @@
 # Run the server
 
-The server is one Docker container. It holds everything it needs:
-yt-dlp, ffmpeg and the web app. Run it on any machine that's on when you
-want music: a PC, a home server or a NAS.
+Run Modulo on a computer or NAS that stays on while you listen.
+The Docker image includes the server, web app, yt-dlp and ffmpeg.
+Release images and archives run on x86-64. For 64-bit ARM, including
+some Raspberry Pi and NAS models, [build from source](#build-it-yourself).
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose, and
-about 200 MB of room for the image, plus whatever your music takes.
+!!! warning "Start on a trusted network"
+    Anyone who can reach a new server can create its first administrator
+    account. [Create yours](first-sign-in.md) before allowing remote access.
 
 ## With Docker Compose
 
-Get Modulo's code, say where your music is, and start it:
+Install [Docker with Compose](https://docs.docker.com/get-docker/) and Git.
+If you already manage your own Compose files, you can
+[skip the checkout](#with-your-own-compose-file).
 
 ```bash
 git clone https://github.com/certainhuman/modulo-music.git
 cd modulo-music
-echo "MODULO_MUSIC_FOLDER=/path/to/your/music" > .env
-docker compose up -d
 ```
 
-Docker downloads the server's image, about 90 MB, and starts it. Then the
-server is at `http://<this machine>:4650`. The image runs on x86-64
-machines; on ARM, [build it yourself](#build-it-yourself).
+By default, Modulo scans `./music` beside `compose.yaml`. You can start
+with an empty folder. To use an existing collection, create a file named
+`.env` beside `compose.yaml`. Replace the example path with your own.
 
-!!! warning "Create your account right away"
-    Until the first account exists, anyone who can reach the server can
-    claim it. [First sign-in](first-sign-in.md) says how.
-
-The `.env` file beside `compose.yaml` holds your settings:
-
-```bash
-# Your music. Without it, Modulo reads ./music.
+```dotenv
 MODULO_MUSIC_FOLDER=/srv/music
-# A web or email address MusicBrainz can reach you at. It asks every
-# server for one. You can set it later in the app instead.
-MODULO_CONTACT=you@example.org
-# The port, 4650 unless you change it.
-MODULO_PORT=4650
 ```
 
-After changing `.env`, run `docker compose up -d` again. A few more:
+For read-only access, add `MODULO_MUSIC_MODE=ro`. For other options, see
+[Server settings](../server/settings.md). Keep `.env` out of version control.
 
-| Setting | Default | What it does |
-|---|---|---|
-| `MODULO_MUSIC_MODE` | `rw` | `ro` to have Modulo only ever read your music folder. |
-| `MODULO_SAVE_TO_MUSIC_DIR` | `off` | `on` to save music Modulo fetches into your music folder, filed and tagged. |
-| `MODULO_UID`, `MODULO_GID` | `1000` | The user the server runs as. Give the owner of your music folder. |
-| `MODULO_PUBLIC_URL` | none | The address people outside use, for [share links](../use/share-links.md). |
-
-[Settings](../server/settings.md) lists them all.
-
-Useful commands, from the same folder:
+Start the server from the folder containing `compose.yaml`.
 
 ```bash
-docker compose logs -f   # follow the server's log
-docker compose ps        # is it running and healthy?
-docker compose stop      # stop it
+docker compose up -d
+docker compose ps
 ```
+
+When the server is healthy, open `http://localhost:4650` on the same
+computer. From another device on your network, use the server's address,
+for example `http://192.168.1.20:4650`. [Create your account](first-sign-in.md).
+
+- If startup fails, check `docker compose logs -f server` and [Help](../help.md).
+- After editing `.env` or `compose.yaml`, run `docker compose up -d` again.
+- To stop the server, run `docker compose stop`.
+
+The supplied configuration stores the database and fetched files in a
+Docker volume. [Back it up](../server/backups.md) separately from your music. See
+[Storage and retention](../server/storage.md) for cache limits.
 
 ## With your own Compose file
 
-You don't need Modulo's code to run it. Put this in a `compose.yaml` of
-your own, with your own folders:
+Create a folder for `/data` before starting Docker. The server user needs
+write access to this folder and read access to your music. The example
+uses user and group ID 1000. Replace the IDs and paths for your system.
 
 ```yaml
 services:
@@ -70,31 +64,25 @@ services:
     user: "1000:1000"
     ports:
       - "4650:4650"
-    environment:
-      MODULO_CONTACT: you@example.org
     volumes:
       - ./data:/data
-      - /srv/music:/music
+      - /srv/music:/music:ro
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 ```
 
-```bash
-docker compose up -d
-```
-
-- `/data` holds everything Modulo knows: the database, fetched music and
-  pictures. Create the folder first, owned by the user in `user:`.
-- `/music` is your music folder. The server needs to read it, and write to
-  it only if `MODULO_SAVE_TO_MUSIC_DIR` is `on`.
-- `0.15.0` is the version. `ghcr.io/certainhuman/modulo-music:latest` is
-  always the newest release instead; [Upgrading](../server/upgrading.md)
-  says how each moves on.
+Save this as `compose.yaml` and run `docker compose up -d`. The example
+pins a specific release. See [Upgrading](../server/upgrading.md) for how to
+change it. To let Modulo [save fetched files in your music folder](../music/music-folder.md#saving-what-modulo-fetches-into-the-folder),
+change `:ro` to `:rw` and enable saving in the server environment.
 
 ## On TrueNAS
 
-Under **Apps**, choose **Discover Apps** → **⋮** → **Install via YAML**,
-and paste:
+Create datasets for the server data and your music. Grant the apps user
+(568:568 in this example) write access to the data dataset and read
+access to the music dataset. Change both paths below before saving.
+
+Under **Apps**, choose **Discover Apps → ⋮ → Install via YAML**.
 
 ```yaml
 services:
@@ -104,69 +92,44 @@ services:
     user: "568:568"
     ports:
       - "4650:4650"
-    environment:
-      MODULO_CONTACT: you@example.org
-      MODULO_SAVE_TO_MUSIC_DIR: "on"
     volumes:
       - /mnt/tank/apps/modulo/data:/data
-      - /mnt/tank/media/music:/music:rw
+      - /mnt/tank/media/music:/music:ro
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 ```
 
-- Change both paths to datasets of yours, and create them first, owned by
-  `apps` (568:568). A folder Docker creates belongs to root, and Modulo
-  can't write to it.
-- `/mnt/tank/apps/modulo/data` is everything Modulo knows: snapshot it.
-
-## On another NAS
-
-Any NAS that runs Docker containers, such as Synology's Container Manager,
-Unraid or OpenMediaVault, runs Modulo the same way:
-
-1. Run it with the `compose.yaml` above, pointing `/data` and `/music` at
-   folders on the NAS.
-2. Run it as the user that owns those folders (`user:`), or make the
-   folders writable by `1000:1000`.
-
-On an ARM NAS, build the image on a computer of the same kind and carry it
-over, as below. Building on the NAS itself works too, but takes a lot of
-its memory.
+Include both datasets in your backup plan. On other NAS systems that
+support Compose, use the [custom Compose example](#with-your-own-compose-file)
+with the NAS paths and user IDs.
 
 ## Build it yourself
 
-The published image is for x86-64. On ARM, such as a Raspberry Pi, or to
-run changes of your own, build it from the code. Give it a name of its own
-in `.env`:
+Use the repository checkout on an x86-64 or ARM64 machine. Set a separate
+image name in `.env` to distinguish your build from the release image.
 
-```bash
+```dotenv
 MODULO_IMAGE=modulo-server:local
 ```
 
-Then build it and start it. The first build takes a few minutes:
+To build and run on this machine, use `docker compose up -d --build`.
 
-```bash
-docker compose up -d --build
-```
-
-To carry it to another machine, save it to a file, copy that over, and
-load it there with `docker load -i modulo-server.tar.gz`. Name
-`modulo-server:local` in `image:` there.
+To build for a NAS with the same processor architecture, run these
+commands in Bash on the build machine.
 
 ```bash
 docker compose build
 docker save modulo-server:local | gzip > modulo-server.tar.gz
 ```
 
-!!! tip "No internet on the server?"
-    Each [release](https://github.com/certainhuman/modulo-music/releases/latest)
-    also has the image as a file, `modulo-server-<version>.tar.gz`. Load it
-    with `docker load -i`, and name `modulo-server:<version>` in `image:`.
+Copy the archive to the NAS and run `docker load -i modulo-server.tar.gz`.
+Use `image: modulo-server:local` in your NAS Compose file or set
+`MODULO_IMAGE=modulo-server:local` with the supplied Compose file.
 
-!!! tip "Running out of room on `/data`?"
-    Songs you stream but don't save are kept for a while, up to 20 GB by
-    default. Change that in **Administration** → **Cache**.
+## Install without registry access
 
-## Next
-
-[Create your account](first-sign-in.md).
+For an x86-64 server, download `modulo-server-<version>.tar.gz` from a
+[release](https://github.com/certainhuman/modulo-music/releases) on a
+connected machine. Transfer it to the server. For example, for 0.15.0 run
+`docker load -i modulo-server-0.15.0.tar.gz`. Use `modulo-server:0.15.0`
+as the image name in `MODULO_IMAGE` or `image:`, then start the container.

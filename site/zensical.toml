@@ -3,13 +3,13 @@
 # requirements.txt. From this folder:
 #
 #   zensical serve    # preview at http://localhost:8000, reloading on change
-#   zensical build    # the site, into build/
+#   zensical build --clean --strict    # the site, into build/
 #
 # .github/workflows/site.yml publishes it to GitHub Pages.
 
 [project]
 site_name = "Modulo"
-site_description = "Your own music server, with an app for every screen."
+site_description = "Set up a self-hosted music server, play your music and share it with others."
 site_url = "https://certainhuman.github.io/modulo-music/"
 repo_url = "https://github.com/certainhuman/modulo-music"
 repo_name = "certainhuman/modulo-music"
@@ -24,13 +24,14 @@ nav = [
   { "Get started" = [
     "start/server.md",
     "start/first-sign-in.md",
-    "start/outside.md",
     "start/apps.md",
+    "start/outside.md",
   ] },
   { "Add music" = [
     "music/music-folder.md",
     "music/youtube-music.md",
     "music/better-audio.md",
+    "use/import.md",
   ] },
   { "Use Modulo" = [
     "use/library.md",
@@ -41,7 +42,6 @@ nav = [
     "use/parties.md",
     "use/share-links.md",
     "use/statistics.md",
-    "use/import.md",
   ] },
   { "Run a server" = [
     "server/settings.md",

@@ -1,117 +1,120 @@
-# Checking Modulo on each platform
+# Platform checks
 
-The app's widget tests run anywhere. What they cannot show is whether the
-native parts work on a given system: libmpv, the media controls, the Rust
-bridge, background downloads. This is how to check those.
+Use [Testing](testing.md#isolated-server) to start an isolated server on
+`127.0.0.1:4651` for same-machine tests. Run Flutter commands from `app/`.
+Check the [fixture requirements](testing.md#end-to-end-tests) before
+running a full suite.
 
-Every end-to-end test needs a throwaway server on an empty data folder,
-never one with real accounts. From the repository root:
+On physical phones, bind the test server to the computer's trusted LAN
+address on port 4651 and use that address in the app. Keep the test
+instance off public networks.
 
-```bash
-MODULO_BIND=0.0.0.0:4651 MODULO_DATA_DIR=/tmp/modulo-check MODULO_MUSIC_DIR=/path/to/a/few/albums cargo run -p modulo-server
-```
+## Common checks
 
-The first album (by title) needs at least two playable tracks of 20 seconds
-or more.
+- Play an album, seek, skip and pause. Compare the displayed track,
+  cover and position with the audio and system controls.
+- Restart the installed app. Verify the sign-in persists. Download an
+  album, stop the server and play it offline. Favorite a track, reconnect
+  and verify that the server receives the change.
+- Toggle **Even out volume** between a loud and a quiet track. Check the
+  displayed gain and listening level.
+- Check keyboard focus, icon tooltips and reduced motion. On a phone,
+  check a width of 360 with text scaled to 1.3. Controls should remain usable.
 
 ## Windows
-
-From `app/`, with the throwaway server running:
 
 ```bash
 flutter test integration_test -d windows --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
 ```
 
-They play on the real engine: playback and offline playback, the queue,
-lyrics, favorites and playlists, the credential store, Windows' media
-controls, and the volume leveling. `stream_test.dart` and `radio_test.dart`
-need the server started with `MODULO_YTDLP` (see [testing.md](testing.md)),
-and ask YouTube Music, MusicBrainz and ListenBrainz live.
-`window_frame_test.dart` checks the app's own title bar and covering the
-whole screen, on a runner built from the checkout. Moving the window by
-dragging, and F11 on a real keyboard, are left to a person.
+1. Use a build from this checkout for `window_frame_test.dart`. Check
+   that the app draws one title bar and the top edge resizes.
+2. Drag, snap, maximize and restore the window. Check the first click
+   after a drag and the window menu.
+3. Press F11 in the full player. Verify coverage and restoration on each
+   monitor. Check media keys and Windows playback controls.
 
 ## Android
 
-The integration tests include the volume leveling on the real audio engine,
-and `background_download_test.dart`, which has the system's background work
-(WorkManager) download a track and the app take it into its store.
-
-From `app/`, with an emulator or a device connected (`flutter devices`):
+Use `flutter devices` to find the emulator ID. The Android emulator
+reaches the host at `10.0.2.2`. Replace the example ID as needed.
 
 ```bash
-flutter test integration_test -d <device> --dart-define=MODULO_TEST_SERVER=http://10.0.2.2:4651
+flutter test integration_test -d emulator-5554 --dart-define=MODULO_TEST_SERVER=http://10.0.2.2:4651
 ```
 
-From an emulator, `10.0.2.2` is the computer it runs on. From a phone, use
-the computer's address on the network, and start the server with
-`MODULO_BIND=0.0.0.0:4651`.
-
-Then by hand, in the app:
-
-1. Sign in and play an album. Lock the phone: the music goes on, and the lock
-   screen's controls pause, skip and seek it.
-2. Unplug headphones while it plays: it pauses.
-3. Download an album, then swipe the app away from Recents. The download
-   notification keeps counting; open the app afterwards and the album is
-   saved.
-4. Stop the server. The app says it is offline. Heart a track. Start the
-   server again: within a minute the app is back online and the heart has
-   reached the server.
-5. In Settings, turn "Even out volume" off and on while playing a loud and a
-   quiet track: the difference is heard.
+1. Lock the phone during playback. Check pause, skip and seek from the
+   lock screen. Disconnect headphones and check that playback pauses.
+2. With no download limit, start an album download and dismiss the app
+   from Recents. Check notification progress and reopen the app to
+   verify the downloaded files. The automated test exercises WorkManager.
 
 ## Linux
 
-Needs, on Ubuntu 24.04 for example:
+On Ubuntu 24.04 install the build dependencies.
 
 ```bash
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libsecret-1-dev
 ```
 
-and Rust (<https://rustup.rs>) and Flutter for Linux (the Windows Flutter
-under `/mnt/c` in WSL does not build for Linux). Then from `app/`:
+Use Linux builds of Rust and Flutter, including inside WSL. Run in a
+desktop session for `window_linux_test.dart`.
 
 ```bash
 flutter test integration_test -d linux --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
+MODULO_TITLE_BAR=system flutter test integration_test/window_linux_test.dart -d linux
 ```
 
-`window_linux_test.dart` among them needs no server, but a desktop session:
-it is the window manager, or the Wayland compositor, that maximizes the
-window and lets it cover the whole screen. Run it again with
-`MODULO_TITLE_BAR=system` for the desktop's own title bar.
+Check KDE and GNOME under Wayland and X11 where available.
 
-And by hand, on KDE and GNOME, Wayland and X11: the desktop draws no title
-bar over the window; its buttons are the desktop's, in its order and with
-its glyphs, and change with its button layout and icon theme; dragging the empty strip at the top, or the gaps
-between the panels, moves the window and snaps it to an edge;
-double-clicking there maximizes it and back; right-clicking there shows the
-desktop's menu for the window; the edges and corners resize it, down to
-360 by 560; a click works as usual right after a drag; the window has a
-shadow and rounded corners where the desktop composites windows, square
-when maximized or snapped. After `install.sh`, the window and the task
-manager show Modulo's icon. F11 in the full player covers the whole
-screen, and F11 or Esc brings the window back; the media keys and the
-desktop's media controls
-(MPRIS) pause, skip and show the track; the token survives a restart of the app (Secret
-Service); downloads, offline playback and reconnecting as on Android.
+1. Change the desktop button layout and icon theme. Check order, icons
+   and a single title bar. Repeat with system decorations.
+2. Drag the top strip and panel gaps to move and snap. Double-click to
+   maximize and restore. Right-click for the window menu. Verify clicks
+   still work after dragging.
+3. Resize from edges and corners down to 360 × 560. Check composited
+   shadows, rounded corners and square edges when maximized or snapped.
+4. Run the release's `./install.sh` and verify the task manager icon.
+   Toggle full screen with F11 and exit with Esc. Check MPRIS controls
+   and Secret Service persistence.
 
 ## macOS
 
-From `app/` on a Mac with Xcode, Rust and Flutter:
+Use a Mac with Xcode, Rust and Flutter.
 
 ```bash
 flutter test integration_test -d macos --dart-define=MODULO_TEST_SERVER=http://127.0.0.1:4651
 ```
 
-and by hand: the title bar draws nothing; the red, yellow and green
-buttons are in the sidebar's top row, in line with the page's back button,
-folded or not, and at the start of the full player's top row, and stay
-there through resizing and full screen; they work, and nothing of the page
-is under them; dragging what is empty at the top moves the window, and a
-click works as usual right after; double-clicking it zooms the window, or
-does what System Settings > Desktop & Dock says a double click on a title
-bar does; over signing in they are in a strip along the top; Now Playing in the menu bar and the media keys; the token
-survives a restart (Keychain); an album downloads and plays with the server
-stopped. The app runs outside the App Sandbox (see
-[releasing.md](releasing.md#the-apple-apps)).
+1. Check the window controls at sign-in, with the sidebar expanded and
+   collapsed, and in the full player. Resize and toggle full screen.
+   Verify alignment and that controls never cover page content.
+2. Drag empty space at the top and click immediately afterward. Double-click
+   and compare with the title bar preference in **Desktop & Dock**.
+3. Check Now Playing, media keys and Keychain access after relaunch and
+   after an [ad hoc build update](releasing.md#the-apple-apps).
+
+## iOS and iPadOS
+
+1. Connect to a LAN server. Check the local network permission prompt.
+   Deny access, then allow it in Settings and retry the connection.
+2. Sign in, relaunch and check Keychain persistence. Test the preferences
+   fallback separately in a host that denies Keychain access.
+3. Lock the device, use Control Center and disconnect headphones. Check
+   background playback and pause behavior.
+4. Start a download on Wi-Fi, background the app and reopen it. Check
+   completed tracks and resumption of remaining work. Repeat with a
+   download limit and verify scheduling one song at a time.
+
+## Browser
+
+1. Open the server root. Sign in and reload. Check the session, queue
+   and remembered pages with browser storage available.
+2. Disconnect the server, change a favorite and reload after restoring
+   connectivity. Verify pending changes sync. Confirm offline audio
+   download controls are absent.
+3. Play and seek with browser controls and supported Media Session keys.
+   Check volume leveling and Auto quality.
+4. Through the intended proxy, open **Devices** on two clients and join
+   a listen party. Verify live updates. Open a guest link in a signed-out
+   window, revoke it and verify guest playback ends.

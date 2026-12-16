@@ -44,7 +44,8 @@ cargo run -p modulo-server
 
 The server listens on `127.0.0.1:4650` and keeps its data in `data/`.
 [server.md](docs/server.md#environment) lists its environment variables.
-Without `MODULO_YTDLP` it fetches and streams nothing.
+Without `MODULO_YTDLP` the server can still play stored audio. Online
+fetching and streaming through yt-dlp are unavailable.
 
 From `app/`:
 
@@ -62,11 +63,21 @@ bindings, from `app/`:
 flutter_rust_bridge_codegen generate
 ```
 
-The web app is built from `app/` and served by the server:
+From the repository root, build and serve the web app in Bash.
 
 ```bash
-flutter build web --release --no-web-resources-cdn
+(cd app && flutter build web --release --no-web-resources-cdn)
 MODULO_WEB_DIR=app/build/web cargo run -p modulo-server
+```
+
+In PowerShell, start in the same directory.
+
+```powershell
+Push-Location app
+flutter build web --release --no-web-resources-cdn
+Pop-Location
+$env:MODULO_WEB_DIR = "app/build/web"
+cargo run -p modulo-server
 ```
 
 ## Test
@@ -146,13 +157,17 @@ newer). To preview it, from `site/`:
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt   # .venv\Scripts\pip on Windows
-.venv/bin/zensical serve                    # http://localhost:8000
+.venv/bin/zensical serve                    # .venv\Scripts\zensical serve on Windows
 ```
 
-`zensical build --strict` builds it into `site/build/` and fails on a link to
-a page or an anchor that does not exist. Pictures are in `site/pages/images/`:
-draw new ones from a widget test with the fake server and a made-up band,
-never real covers or lyrics.
+After editing pages, headings or navigation, run `zensical build --clean --strict`
+from `site/` with the virtual environment active. This matches CI and checks
+internal links in the generated site. Check the README's published paths
+and fragments separately against `site/build/`. Preview at
+`http://localhost:8000` with `zensical serve`.
+
+Keep pictures in `site/pages/images/`. Generate them from a widget test
+with the fake server and a made-up band. Never use real covers or lyrics.
 
 `.github/workflows/site.yml` builds and publishes it to GitHub Pages on every
 push to `master` that touches `site/`, and when run by hand. It is skipped
@@ -188,5 +203,6 @@ runners and pushes the server image to `ghcr.io/certainhuman/modulo-music`.
 | [persistence.md](docs/persistence.md) | What the server and the apps keep, and for how long. |
 | [install.md](docs/install.md) | Installing the apps from a release, and keeping a log. |
 | [testing.md](docs/testing.md) | Automated and end-to-end tests, and cleaning the build cache. |
-| [platform-checks.md](docs/platform-checks.md) | Checking each platform by hand, and what has been checked. |
-| [releasing.md](docs/releasing.md) | Versions, cutting a release, the Apple apps, Android signing, and the release PC. |
+| [platform-checks.md](docs/platform-checks.md) | How to check each platform by hand. |
+| [releasing.md](docs/releasing.md) | Versions, cutting a release, the Apple apps, Android signing, and registry publication. |
+| [release-runners.md](docs/release-runners.md) | Set up, restart and retire the release PC runners. |

@@ -1,337 +1,188 @@
 # Search, the catalog and metadata
 
-How the server finds music, brings it into the catalog, and fills in pictures,
-lyrics, recommendations and radio.
+The catalog contains shared records for artists, albums and tracks.
+Your library records which albums you saved. A track can exist in the
+catalog before the server has its audio. See [audio sources](sources.md).
 
 ## Search
 
-Album and track searches take words in any order: a title, an artist, or
-both. MusicBrainz ranks only by how well the text matches, so a famous album
-and an obscure single of the same name tie, and it returns 100 results at a
-time. The server works around both:
-
-- It asks for things with an official release that have every word in their
-  title or their artist's name. If nothing has, it falls back to
-  MusicBrainz's own looser matching.
-- When no more than 300 things match, it fetches them all, which takes up to
-  three requests a second apart.
-- It ranks what it fetched by how much of the title (or of the artist's name)
-  the words account for, plus how many releases the thing has or appears on,
-  which stands in for how well known it is.
-
-So `karma police` and `radiohead karma police` both put Radiohead's recording
-first. When more than 300 match, as for a bare `love`, only the first 100 are
-ranked and the answer says `"partial": true`: the best match may be missing,
-and adding the artist's name is the way to reach it. Misspellings are not
-corrected.
-
-A track result names one album to import: the earliest official studio album
-the recording is on, or failing that an EP, a single, or a compilation.
+| Step | Album and track searches |
+|---|---|
+| Candidate selection | Ask MusicBrainz for official releases matching every query word in the title or artist, in any order. If none match, try MusicBrainz's broader search. Spelling errors are left unchanged. |
+| Deduplication | Group albums by release group and songs by recording. Compare additional YouTube Music results with these matches. |
+| Ranking | Score title or artist coverage and the number of releases associated with the result. A recording points to its earliest official studio album, then an EP, single or compilation if needed. |
+| Limits | Fetch up to 300 matches in pages of 100. If more than 300 match, rank only the first 100 and return `partial: true`. Add the artist's name to narrow the search. |
 
 ### Songs from YouTube Music
 
-MusicBrainz lacks much: game soundtracks, songs only their artist has put up.
-So where the server can read links (see [Adding from a
-link](#adding-from-a-link)) and asks YouTube Music directly, a song search
-also asks YouTube Music, at the same time, for its songs and its videos, and
-offers up to eight that MusicBrainz did not find. YouTube Music lists the same
-song many times over, under names made for videos, so what it says is tidied
-first:
+With [direct searches](sources.md#asking-youtube-music-directly) and link
+support, Modulo searches songs and videos alongside MusicBrainz and
+returns up to eight additional matches.
 
-- **Names are cleaned.** What says what an upload is rather than what the
-  song is called goes: "(Official Video)", "[HD]", "| Lyrics", "out now".
-  "Artist - Song" and "Artist // Song" give up their artist, "Game OST #01
-  - Song" and "Song - Game (OST)" their game, and a channel's name gives its
-  artist: "Radiohead - Topic", "RadioheadVEVO" and "Radiohead Official" are
-  all Radiohead. Brackets that say something about the song, "(Live)" or
-  "(feat. Someone)", stay, and artists listed twice are listed once.
-- **Each song is offered once.** Songs are told apart by artist and title,
-  compared in lower case, without accents or featured artists. A video's
-  channel is often not the artist, so a video of the same title and length
-  as another result is the same song, whoever put it up. Of the same song
-  twice, the song as released wins over a video of it. A different
-  take, live, a remix, acoustic, sped up, is a different song.
-- **What MusicBrainz found is left out**: the same title by the same artist
-  within ten seconds of the same length, or a video of the same title and
-  length by anyone. Its own result has the album.
-- **Ranking is by** how many of the words asked for the song's title,
-  artist and album have (more than half of them, with at least one in the
-  title, or it is not offered at all), then a title that is exactly the
-  words, a song as released over a video, and how often it has been played.
-  Takes rarely meant, sped up, slowed, nightcore, karaoke, an hour on loop,
-  are pushed down unless the search names them, as are uploads over a
-  quarter of an hour (unless it asks for a "full" album, an "OST" or a
-  "mix") and under thirty seconds.
-
-So "bookworm DEMISE", which MusicBrainz knows nothing of, offers DEMISE by
-bookworm once, from its album A New Beginning, rather than its song, its
-video and its lyric video.
+1. Clean upload labels and channel suffixes. For example,
+   `Example Band - East Road (Live) [HD]` becomes `East Road (Live)`
+   by Example Band. Keep version and featured artist credits.
+2. Compare artist and title ignoring case, accents and featured artists.
+   A video with matching title and duration can match across channels.
+   Prefer the released track. Keep live, acoustic, remixed and sped-up
+   versions distinct.
+3. Exclude MusicBrainz matches with the same artist and title within
+   ten seconds of the duration, or videos matching title and duration.
+4. Require more than half the query words across title, artist and album,
+   including one in the title. Rank by word coverage, exact title, song
+   over video and play count. Lower the rank of unrequested speed edits,
+   nightcore, karaoke, loops and clips under 30 seconds. Results over
+   15 minutes rank lower unless the query includes “full”, “OST” or “mix”.
 
 ### Albums and playlists from YouTube Music
 
-An album search asks YouTube Music for its albums, singles and EPs too, at
-the same time and on the same terms as a song search, and offers up to
-eight. That finds what MusicBrainz has not got, and what it names
-otherwise, such as a soundtrack MusicBrainz has only by its Japanese name.
+Exclude Premium-only albums and playlists. Require more than half the
+query words in the title or artist (playlist creator for lists), including
+at least one title word.
 
-- **What MusicBrainz found is left out**: the same title by the same artist.
-  The same album twice is offered once.
-- **What YouTube Music plays only for its Premium members is left out**,
-  albums and playlists alike: its search says so, and neither YouTube Music
-  nor yt-dlp gives the server any of it. Studio Ghibli's soundtracks are
-  such, Joe Hisaishi's The Wind Rises Soundtrack among them.
-- **YouTube Music's order mostly stands**, as it knows what is listened to,
-  with more than half the words asked for in the title or the artist (one
-  in the title) or the album is not offered. An album comes before a single
-  sharing its words, and takes rarely meant, nightcore, sped up, karaoke,
-  go to the end.
-
-Playlists are searched for on their own (`GET /metadata/playlists`), only
-when asked for, as anyone may make one and most of what YouTube Music
-offers is not what was meant. Both YouTube Music's own playlists and those
-people made are asked for, and up to twenty offered:
-
-- **Only those named for the search**: more than half its words in the
-  title or the maker's name, one in the title. Playlists of a film rather
-  than its music, named "full movie", "dubbed", "explained", "trailer",
-  "reaction" or "episode", are left out unless the search says the same.
-- **Ranking is by** how many of the words it has, then YouTube Music's
-  order, YouTube Music's own before people's, and how often it has been
-  played.
+- **Albums** include singles and EPs. Remove duplicate artist and title
+  pairs, including MusicBrainz results. Preserve source order with albums
+  ahead of matching singles and uncommon edits lower. Return up to eight.
+- **Playlists** use a separate search and return up to 20 results.
+  Exclude unrequested film, trailer, episode and reaction results.
+  Rank by coverage, source order, featured status and popularity.
 
 ## Adding from a link
 
-A link to a song, an album or a playlist on YouTube, YouTube Music, Bandcamp
-or SoundCloud can be added as it is, for music MusicBrainz has not got. Only
-links to those sites are read: yt-dlp would follow any address, and the
-server must not be made to visit others, such as the machines beside it.
-This needs yt-dlp (see [Fetching audio](sources.md#fetching-audio)).
+`POST /links/preview` uses yt-dlp to read up to 200 songs from YouTube,
+YouTube Music, Bandcamp or SoundCloud without downloading audio. The
+server restricts external URLs to supported sites. It can inspect the
+first track for missing artist or cover details. Names use the same
+cleanup as search results.
 
-The server has yt-dlp list what the page has, without downloading
-anything, which takes two or three seconds:
+| Route | Result for an external page |
+|---|---|
+| `POST /links` | Creates or reuses an album. A song uses its known album or becomes a single. A multi-track page becomes an album in page order. `library: false` skips saving it to your library. |
+| `POST /links/playlist` | Resolves each song separately and creates a playlist you own. `save: false` resolves songs for playback only. |
 
-- A song is added as a single of its own name, or, where YouTube Music
-  names its album, on that album, with its year.
-- An album or a playlist is added as an album of its songs, up to 200, in
-  their order, credited to its uploader. "Album - " before a YouTube
-  album's name goes. Where the quick listing leaves out the artist or
-  the cover, as Bandcamp's does, the first song is read in full for them.
-- Names are cleaned as YouTube Music's search results are (see [Songs from
-  YouTube Music](#songs-from-youtube-music)).
-
-What is added has no MusicBrainz IDs, like what the music folder brings in.
-Each song remembers the page it came from, and its audio comes from there,
-to be streamed or kept, rather than from a search for its name. The album's
-cover is the page's own picture, fetched from the site it is on. Adding a
-link again adds nothing more. A song the catalog has from the same page is
-that song, as a MusicBrainz ID would say: one added on its own and then
-with its album takes its place on the album rather than coming twice.
-
-An album or playlist page added is remembered, to refresh the album from.
+Imported links use source pages as identifiers. Local files can carry
+MusicBrainz IDs in their tags. A song imported alone can later join
+its album without a duplicate. The server fetches audio from the
+original page and uses its picture for the cover.
 
 ### Saving a playlist
 
-A playlist is not an album: its songs are each from somewhere else. A
-playlist found in Search (or any playlist link, through
-`POST /links/playlist`) is brought in song by song instead:
-
-- A song the catalog has from the same page stays where it is, on its
-  album. The rest come in each on its own, as a song from a link does, with
-  its video's picture for a cover, and none joins your library.
-- They are saved as a new playlist of yours, in the page's order, named as
-  the page names it, or "Name (2)" and so on where you have one so named.
-  A song listed twice is in it twice.
-- Their audio comes from their own pages, as they play.
-
-The same, with `"save": false`, plays a playlist without saving it.
+**Save as playlist** preserves the external page's name, order and repeated
+songs. Name collisions get a numeric suffix. Existing songs keep their
+albums. New songs use their individual pages and pictures. Their albums
+stay out of your library. This playlist is an independent copy.
 
 ### Adding a share link
 
-A share link of this server's (see [Share links](sharing.md)), pasted into
-Search or "Add from a link", shows what it shares from the catalog, without
-yt-dlp, read nowhere:
+Paste a [share link](sharing.md) from this server into **Search**.
+Modulo looks it up locally without yt-dlp. Expired links, links to another
+server and party links have separate [errors](api.md#import-from-a-link).
 
-- An album goes into your library.
-- A song can be made a favorite or put in a playlist, and its album, if it
-  is on one, added to your library.
-- A playlist is put among yours as if its owner had shared it with you to
-  listen to, not change: it follows the owner's changes, and stays once
-  the link has ended. The owner sees you among those it is shared with and
-  can stop it; you can leave it. Your own, or one shared with you already,
-  is left as it is.
-
-A link works at the public address or at any address of this server's. One
-that has ended says so; one that works on no server here and is not at
-this server's address is taken for another server's, and said to be.
+- Save an album, favorite a song, add it to a playlist or save its album.
+- Adding a playlist grants listen access and follows the owner's edits.
+  Access continues after link expiration until you leave or the owner
+  removes you. Existing ownership and permissions stay unchanged.
 
 ## Refreshing an album
 
-Any album can be refreshed (`POST /catalog/albums/{id}/refresh`, or
-Refresh in its menu): read again from wherever it came from, one or more
-of these:
+**Refresh** (`POST /catalog/albums/{id}/refresh`) checks the cover and
+each applicable source.
 
-- **MusicBrainz**, for an album added from it: its edition is asked for
-  again, and the titles, artists and track list brought up to date. A song
-  added on its own, with an album of one song named after its release
-  group, gets the rest of that album.
-- **The music folder**, for an album with files there: those changed since
-  they were last read are read again, as a scan would, without scanning the
-  whole folder, so retagged files show, and a new `cover.jpg` too. A
-  changed file is matched afresh, as a scan matches it. A file that has
-  gone loses its audio. Refused while a scan of the folder is running.
-- **A link's page**, for an album added from one: the album's page is read
-  again and what it has put on this album, whatever the page now calls it.
-  An album that began as one song from YouTube has no album page
-  remembered; YouTube Music is asked which album that song is on, and its
-  page is remembered from then on. New songs on an album in someone's
-  library have their audio fetched from the page.
+| Source | Changes |
+|---|---|
+| MusicBrainz | Updates the edition, titles, credits and track list. A single imported recording can gain the rest of its album. |
+| Music folder | Rereads changed files and cover art for this album. Rematches tags and drops missing renditions. Wait for any full scan to finish. |
+| External page | Rereads the saved album page even if renamed. For a standalone YouTube song, looks up and saves its album page when available. Fetches newly listed songs for saved albums. |
 
-Its cover is looked for afresh too, wherever it came from. Refreshing adds and
-updates; from MusicBrainz and links it takes nothing away that people have
-made of the album: plays, favorites, playlists and kept audio stay. It answers
-what the album is now, where it was read from again (`refreshed`), what could
-not be and why (`problems`), and how many songs it gained (`added`); 503
-`refresh_failed` when nothing it came from could be read, and 409
-`nothing_to_refresh` for an album that came from nowhere it can be read from
-again.
+MusicBrainz and link refreshes preserve plays, favorites, playlist entries
+and saved audio. The response includes `album`, successful sources in
+`refreshed`, failures in `problems` and the number of tracks `added`.
+No readable source returns 503 `refresh_failed`. No applicable source
+returns 409 `nothing_to_refresh`.
 
 ## Pictures
 
-Albums have covers and artists have photos, fetched once by the server,
-kept in the data folder's `art/` folder, and sent from there:
+The server stores pictures in `art/` under the data folder. Adding an
+album starts a cover lookup.
 
-- **Album covers** come from the [Cover Art Archive](https://coverartarchive.org/),
-  which has them for about seven albums in ten: the cover it picks for the
-  album, or failing that the one of the edition the catalog has. An album
-  from the music folder can also have a `cover.jpg`, `folder.jpg`,
-  `front.jpg` or `album.jpg` beside its files (or `.jpeg`, `.png`), or a
-  picture inside one of them. An album added from a link has the page's
-  own picture. The Cover Art Archive makes them 250, 500 and 1200 pixels
-  wide, and the server makes the music folder's and links' pictures the
-  same sizes: one larger than the size asked for is averaged down to fit
-  inside a square that wide, so thin lines survive, and kept. A video's
-  thumbnail that is a square cover between plain bars is cropped to the
-  cover. A picture that fits already is sent as it is.
-- **Artist photos** come from Wikimedia Commons: the image of the artist's
-  Wikidata entry, which MusicBrainz names, or, where that has none, the
-  freely licensed picture leading the artist's Wikipedia article, as
-  MusicBrainz or Wikidata links it. Many artists have an article with a
-  photo and an entry without one. Photos are fetched 250, 500 or 960 pixels
-  wide. Their licenses ask for their authors to be named,
-  so each comes with a credit, such as "Photo: Raph_PH, CC BY 4.0, via
-  Wikimedia Commons", which the app shows beside it. Requests carry the
-  server's contact in the User-Agent, as Wikimedia asks (see
-  [Administration](server.md#administration)).
+1. For MusicBrainz albums, check the Cover Art Archive for the release
+   group, then the selected edition.
+2. For local files, check `cover`, `folder`, `front` or `album` beside
+   the tracks with a `.jpg`, `.jpeg` or `.png` extension, then embedded art.
+3. For link imports, use the page image. Crop plain bars around square
+   video covers. Downscale larger images to fit 250, 500 or 1200 pixels.
 
-Asking is gentle: at most four requests to the Cover Art Archive and two
-to Wikimedia at once, and one artist lookup waiting in MusicBrainz's queue
-at a time, so photos never hold up searches for long. That there is no
-picture is remembered for a month, and that a service could not be reached
-for five minutes. Adding an album fetches its cover at once.
+Artist photos use the Wikidata image linked through MusicBrainz, then
+a freely licensed lead photo on the associated Wikipedia page. Sizes are
+250, 500 and 960 pixels. Display the Wikimedia credit supplied in
+[the response header](api.md#pictures).
+
+Allow four concurrent Cover Art Archive requests, two Wikimedia requests
+and one queued MusicBrainz artist lookup for photos. Cache missing art
+for a month and temporary errors for five minutes.
 
 ## Lyrics
 
-Tracks' lyrics come from, in order:
+The server rereads local lyrics on each request. It checks these sources in order.
 
-1. An `.lrc` file beside the track's file in the music folder, with the same
-   name: `03 Night Drive.lrc` for `03 Night Drive.flac`.
-2. Lyrics in the file's own tags (`LYRICS`, `UNSYNCEDLYRICS`, ID3's
-   `USLT`), timed if they are written as LRC.
-3. [LRCLIB](https://lrclib.net), a free, open database of lyrics, many of
-   them timed line by line, and many word by word. It is asked for the
-   track by title, artist, album and length, and failing that searched by
-   title and artist for a match within three seconds of the track's length,
-   word-timed ones first, then line-timed. Requests carry the server's
-   contact in the User-Agent, two at most at once.
+1. Matching `.lrc` file beside the audio, such as `03 Night Drive.lrc`
+   beside `03 Night Drive.flac`.
+2. Embedded `LYRICS`, `UNSYNCEDLYRICS` or ID3 `USLT` tags.
+3. LRCLIB lookup by title, artist, album and length, then title and
+   artist within three seconds of the track duration. Prefer word
+   timings over line timings. Limit concurrent requests to two.
 
-Where lyrics say when each word is sung, each line carries its words with
-their times, and the app lights them up as they are sung. In a file that is
-enhanced LRC, a `<mm:ss.xx>` before each word (`[00:12.00]<00:12.00>Night
-<00:12.40>drive`); from LRCLIB it is the word-timed lyrics it keeps as a
-Lyricsfile. A line without word times is followed line by line, as before.
+Enhanced LRC uses word timestamps such as
+`[00:12.00]<00:12.00>Night <00:12.40>drive`. A lone `[Instrumental]`
+marks an instrumental. Local lyrics omit a trailing source attribution
+line added by taggers.
 
-Lyrics that are only "[Instrumental]", as taggers and some of LRCLIB's
-write for a song without words, mark it instrumental, and in a file or
-beside it, a last line saying where they were found
-("Source: https://lrclib.net/api/get/…", as beets adds) is left out.
-
-What LRCLIB says is kept in the database: lyrics for good, that there are
-none for two weeks, and that it could not be reached for five minutes.
-Lyrics kept before word times were are asked for again once, one track
-every two seconds after the server starts, those played most lately first;
-lyrics that now have word times take the place of those kept.
-Lyrics in the music folder are read afresh each time, so editing an `.lrc`
-file shows at once.
+The database retains LRCLIB lyrics indefinitely, misses for two weeks
+and service failures for five minutes. After startup, the server checks
+older entries for word timings once, most recently played first, at one
+track every two seconds.
 
 ## Recommendations
 
-Recommendations, which the app's Home shows, are in these sections, each
-left out when it has nothing:
+Home omits empty sections.
 
-- **Jump back in:** the albums you played most lately.
-- **New from artists you follow:** what the artists you follow (from their
-  pages) released in the last 90 days, newest first. Only releases with a
-  day of release count: a year alone could be any time in it.
-- **More from artists you play:** albums of theirs in the library that you
-  have not played.
-- **Others here are playing:** albums other people on the server have played
-  in the last month and you have not. An album only shows once at least two
-  other people have played it, so it never gives away what one particular
-  person listens to.
-- **Artists like ...:** for your three most-played artists, artists like
-  them according to [ListenBrainz](https://listenbrainz.org), with albums of
-  theirs from the library, or their best-known studio albums from
-  MusicBrainz to add.
-- **Artists you might like:** artists like the ones you play, best match
-  first, that are not in your library already.
+| Section | Selection |
+|---|---|
+| Jump back in | Recently played albums. |
+| New from artists you follow | Releases in the past 90 days with a known day, newest first. |
+| More from artists you play | Unplayed library albums by frequently played artists. |
+| Others here are playing | Albums you haven't played that at least two other accounts played in the past month. |
+| Artists like … | Similar artists for your top three, with library albums or popular studio albums from MusicBrainz. |
+| Artists you might like | Similar artists outside your library, strongest matches first. |
 
-"Your artists" are the ones you listen to most: your plays over the last 90
-days, recent ones counting for more (a play a month ago counts half as much
-as one today), and your favorites, each counting as three plays.
-
-Some sections need things the server fetches in the background, when the
-server starts and then every ten minutes, at most 20 MusicBrainz lookups a
-round as its pace allows: artists like those played here, from ListenBrainz,
-and their albums, from MusicBrainz, both kept for a week; and what followed
-artists have released in the last year, from MusicBrainz, fetched again daily.
-Only artists' MusicBrainz IDs are sent to ListenBrainz, never anything about
-who listens. The similar-artists data comes from ListenBrainz Labs, which is
-not an officially documented API; if it stops answering, that kind of
-recommendation is simply left out.
+Artist scores use 90 days of plays, with weight halving every 30 days.
+A favorite counts as three plays. The server refreshes recommendations
+at startup and every ten minutes, with up to 20 MusicBrainz lookups per
+round. Similar artists from ListenBrainz Labs and their albums are cached
+for a week. The server checks the previous year's releases by followed
+artists daily. Labs receives artist MusicBrainz IDs. Sections that lack
+usable data are omitted.
 
 ## Radio
 
-`POST /api/v1/radio` gives the next songs of a station built around a
-song, an album, an artist, a playlist, or what was just played, a batch
-at a time, leaving out what the app says is queued or played already, and
-what the person played in the last three hours. The songs come from:
+[Radio requests](api.md#recommendations-and-radio) start from a song,
+album, artist, playlist or recent queue. Exclude queued songs, explicit
+exclusions and songs the account played in the last three hours.
+The server limits repetition by artist and broadens the selection
+as the station continues.
 
-- ListenBrainz's artist radio (`/1/lb-radio/artist`): songs by the seed's
-  artists, at most three, and by artists like them, among the better known
-  of each artist's songs. Live takes, remixes, demos and recordings of
-  concerts are left out by their titles and releases. What each song is,
-  ListenBrainz says too (`/1/metadata/recording`), in one request, so
-  starting one asks MusicBrainz nothing. ListenBrainz picks the artists
-  like an artist afresh each time it is asked, so the server asks again
-  for each batch, using an answer again only within ten minutes and while
-  most of its songs are still unheard. An older answer, up to six hours
-  old, serves while ListenBrainz cannot be reached. Once a station has
-  queued a few dozen songs it reaches further: to artists less like the
-  seed's, and to their less known songs.
-- The person's own library: songs on albums in it, and favorites, by the
-  same artists and artists like them, about one song in three. Never
-  anyone else's.
+- ListenBrainz artist radio uses up to three seed artists, similar artists
+  and their popular songs. Title and release filters remove live takes,
+  concerts, remixes and demos. Recording metadata comes from a batch
+  request. Only artist and recording IDs go to ListenBrainz.
+- The listener's saved albums and favorites supply roughly a third of a
+  mixed batch. Other users' libraries do not supply this portion.
 
-No artist plays twice running, or more than their share of a batch. A song the
-catalog has comes as it is there; one it has not comes to stream (where
-the server can stream), and joins the catalog as a song on its own when it
-starts to play. Nothing is added to anyone's library. Only artists' and
-recordings' MusicBrainz IDs are sent to ListenBrainz. Its other radio
-endpoints now want an account's token, and are not used. If ListenBrainz
-cannot be reached, radio plays from the library alone, and says so when
-that finds nothing.
+Reuse recent results for up to ten minutes while most songs remain
+unheard. If ListenBrainz is unavailable, the server can use cached
+results up to six hours old. Otherwise it uses eligible library songs.
 
-The server keeps its own copy of a song it streams, except one radio
-plays (`?radio=true` on the stream), which it keeps only if someone has it
-among their favorites or on an album in their library. Hearting a song
-that has no copy has the server fetch one.
+Upcoming songs enter the catalog when playback starts. Radio leaves
+library membership unchanged. With `?radio=true` the server saves a
+streamed copy only for favorites or tracks on a saved album. Marking a
+track as a favorite requests missing audio.

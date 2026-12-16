@@ -1,87 +1,61 @@
-# What Modulo keeps
+# Storage and retention
 
-Everything the server and the apps store is one of three kinds. This is
-the policy both are held to; "Where it stands" at the end says how much of
-it is done.
-
-| Kind | What | How long |
-|---|---|---|
-| **Kept** | What people made or chose: accounts, settings, the library's albums and artists, followed artists, favorites, playlists and their shares, collections and their albums, share links while they last, play history, the music folder's own files, and the audio of anything in someone's library, favorites, a playlist or a collection, or shared by a link | Until someone removes it |
-| **Cached** | What can be had again: catalog entries for what was looked at or streamed but not saved, the audio of those, pictures, lyrics, artist pages, discovery | Until unused for a while, or past a size limit, least recently used first |
-| **Passing** | What is under way or soon stale: searches, stream buffers, upgrade progress, rate limits | In memory, for minutes or until a restart |
-
-These rules follow from that:
-
-- **Only what is played or saved comes into the catalog.** Looking at an
-  album or a page reads it; playing it brings in each song as it starts;
-  adding or saving it brings it in whole.
-- **A play keeps the song's catalog entry, not its audio.** History stays
-  whole; the audio of a song nobody saved may go. A skip, a song left
-  before it counted as played, keeps nothing: it goes with the song.
-- **A play brought in from elsewhere keeps nothing.** It is kept apart,
-  on the song as its export names it; a song found for one comes into the
-  catalog only when a playlist or a favorite of the same import needs it,
-  and is held meanwhile, until that list is made, as a song a job waits
-  on is.
-- **An album is kept or removed whole.** A song is never taken out of an
-  album that stays, as if the album were shorter than it is. (An album
-  from the music folder is the folder's files: a file deleted there takes
-  its song with it.)
-- **One cleanup, on the server, every hour** (and soon after something is
-  no longer saved), decides what cached things go, whether or not there is
-  a music folder. It keeps anything kept, played, in a device's queue,
-  waited on by a job, or added in the last hour, and removes the rest.
+The server tracks catalog records and audio files separately. Playing a
+song can preserve its title, artist and history after the audio cache
+expires. Imported history remains available even without a catalog match.
 
 ## On the server
 
-| What | Kind | How long |
-|---|---|---|
-| Accounts, settings, library, follows, favorites, playlists, collections, shares, plays | Kept | Until removed |
-| Skips: songs left before they counted as played | Kept | Until the account is removed, or the song leaves the catalog |
-| Plays brought in from another service's export, and the songs they name | Kept | Until their import or the account is removed. They are kept by name, not on a catalog song, so they hold nothing in the catalog and outlast any song there |
-| What an import makes: playlists, favorites, library albums, follows | Kept | As anything saved is: they are the person's own, and stay when the import is removed |
-| A person's look back at a year: its summary, whether they have opened it, and which playlist they made of it | Kept | A year runs from 1 December to 30 November and is over on its 1 December, so that nothing is left out of it and it arrives in December. The summary from 14 days after that, 15 December, worked out afresh each time until then; all of it until the account is removed. Kept as made, whatever the catalog or later plays become; made again only when an import with plays in that year arrives, has more of its songs found, or is removed. It holds nothing in the catalog: the songs it names are held by their plays, and its playlist's as any playlist's are |
-| How often a song, an album or an artist was played, and what the last weeks held | Passing | Worked out from the plays each time asked for; nothing of it is stored |
-| Audio of anything in a library, favorites, a playlist or a collection; the music folder's files | Kept | Until removed there |
-| Share links, and what each shares: its song, or its album whole, and their audio | Kept | Until the link ends, is taken back, or its owner's account is disabled or deleted. Ended links are removed at the next hourly cleanup, and what only they held goes with them |
-| A shared song's video for Discord (`share-video/`) | Cached | While its link lasts; removed at the next cleanup after |
-| Songs converted to lower bitrates (`transcodes/`) | Cached | A week after last sent, or once their audio goes; within 5 GB, the least lately sent going first |
-| Audio streamed but not saved | Cached | 6 hours after it was last played; 30 days after its last play for a song played 3 times or more in 30 days; within a size limit, 20 GB by default. All three are set in Administration. |
-| Catalog entries (songs, albums, artists) of what was neither saved nor played | Not made | A song comes into the catalog as it starts to play, whether from MusicBrainz, YouTube Music or a link; an album or playlist comes in whole only when added or saved |
-| Catalog entries of what was saved, and is not any more, and was never played | Cached | Removed soon after it is no longer saved (out of every library, favorites and playlist), whole albums at a time |
-| Pictures | Kept for saved albums and artists; otherwise cached | Within a size limit, 2 GB by default, set in Administration |
-| Lyrics | Cached with their song | As long as the song is |
-| Discovery (similar artists, their albums, new releases) | Cached | As now: refreshed weekly, new releases daily, a year of them |
-| Ended upgrades and fetches | Cached | 30 days (the Upgrades page shows a week) |
-| Listen parties, their codes and their links | Passing | In memory, until the host ends one (or takes its link back), signs out or is away a minute, or the server restarts |
-| Sign-in sessions, and the queue each device keeps | Kept while used | 180 days unused |
-| What slskd and qBittorrent downloaded | Theirs | Left to them: slskd shares it back, a torrent goes on seeding |
-| Searches, artist pages, stream addresses, upgrade progress, share links' allowances and lately made covers | Passing | Minutes to an hour, each with a cap |
+| Data | Retention |
+|---|---|
+| Accounts, settings, libraries, follows, pins, favorites, playlists, collections and sharing permissions | Until removed or the owning account is deleted. |
+| Plays and skips | Plays stay with the account and retain the catalog song. Skips also disappear if the song leaves the catalog. |
+| Imported records | Until the import or account is deleted. Matched playlists, favorites, albums and follows survive import removal. Imported plays alone retain no catalog entries. |
+| [Year summaries](listening.md#listening-statistics) | Stored from December 15 until account deletion. Changes to imports for that year can trigger recalculation. Seen status and the saved playlist persist. |
+| Counts and recent listening statistics | Calculated from records on request. |
+| Saved audio | Protected from cache eviction while referenced by a library, favorite, playlist, collection or active share link. |
+| Music folder | Excluded from normal cache eviction. An upgrade can replace a file [saved by Modulo](server.md#saving-into-the-music-folder). |
+| [Share links](sharing.md) | Until expiration, revocation or loss of access. A link protects its song, album or current playlist contents. Cleanup removes expired records. |
+| Streamed audio outside the music folder | By default 6 hours after use, or 30 days for tracks played at least 3 times in 30 days. The 20 GB cache budget can evict older audio sooner. |
+| Stream buffers (`streaming/`) | Temporary files expire after 10 minutes of inactivity. Startup removes leftovers. |
+| Converted audio (`transcodes/`) | Up to a week after last use or until source removal, within 5 GB. Least recently used files go first. |
+| Pictures | Saved album and artist artwork is protected. Other pictures share a 2 GB cache by default. |
+| Lyrics | Cached with the song. See [lyrics](catalog.md#lyrics) for retry intervals. |
+| Discovery data | Similar artists and albums refresh weekly. New releases refresh daily and cover the last year. |
+| Completed fetch and upgrade jobs | 30 days. The Upgrades page lists the past week. |
+| Sessions and device playback state | Sessions expire after 180 inactive days. Sign-out ends the session. Removing an offline device forgets playback state. |
+| Parties, codes and guest links | In memory until [the party ends](devices.md#listen-parties) or the host revokes the link. |
+| Server search cache, artist responses, source addresses, live progress and request limits | In memory. A restart clears transient state and pending jobs resume. |
+| slskd and qBittorrent downloads | Managed separately by the external clients under their own storage and sharing rules. |
+
+### Cleanup
+
+Housekeeping runs shortly after startup, every hour and after changes such
+as removing saved items or adjusting cache limits. Administrators can
+change both audio retention periods and the audio and picture budgets
+under **Cache**. These limits do not cap total disk usage.
+
+Browsing a remote album doesn't import it. During playback, songs normally
+enter the catalog one at a time. Saving an album imports its tracks.
+Catalog cleanup protects saved and played tracks, queued tracks, current
+jobs and recent additions for the first hour. It preserves an album's
+track list while the album remains. [Local scans](server.md#the-music-folder)
+also reconcile missing files.
 
 ## On devices
 
-| What | Kind | How long |
-|---|---|---|
-| Downloads, with all a song needs to play and show as it does online: how loud it is, its levels, its lyrics with their timings, its cover at 500 and 1200 px, its artist's photo | Kept | Until removed, which takes all of it; their size shows in Settings, with a limit if set. What the server did not have yet when a song was downloaded is filled in whenever the app finds the server. Downloading an album adds it to the library, so the server keeps it too; a playlist is kept already; a song downloaded on its own is not added |
-| The library, favorites and playlists, as last seen | Cached | Asked again whenever online; kept for offline |
-| Pages looked at but not saved (albums, playlists, lyrics) | Cached | 7 days. Online, every page is asked for again when it opens, so this copy only serves offline. |
-| Pictures | Cached | 300 MB on desktop and Android; about 50 MB in a browser, which holds them in memory |
-| Plays and favorite changes not yet sent | Kept | Until the server has them, sign-out or not |
-| The queue | Kept | Restored, paused, when the app starts |
-| Settings, sign-in | Kept | Until changed or signed out |
+| Data | Retention |
+|---|---|
+| Explicit downloads | Until removed, subject to [sign-out rules](offline.md#sign-out). Available metadata includes loudness, levels, timed lyrics, covers and artist artwork. |
+| Upcoming and recently played songs | Temporary audio cache, 1 GB by default on installed apps. |
+| Library, favorites and playlists | Last saved lists for offline use. Online views request fresh data. |
+| Other viewed pages | Seven days. Cleanup runs at startup and daily. Downloaded content retains the pages it needs. |
+| Pictures | About 300 MB on installed apps, separate from downloaded covers. Browsers hold about 50 MB in memory. |
+| Pending plays and favorite changes | Until sent, unless another account signs in. |
+| Queue | Restored paused on startup. Cleared on sign-out. |
+| Search history | Cleared on sign-out. |
+| Preferences and session credentials | Until changed or signed out. See [sign-in storage](app.md#signing-in). |
 
-## Where it stands
-
-- [x] The music-folder scan's cleanup no longer removes songs that stream
-      from a link or YouTube Music, or that are someone's favorite, in a
-      playlist or played (0.3.1).
-- [x] Songs from YouTube Music or a link come into the catalog one by one
-      as they play, not their whole album or playlist.
-- [x] What is no longer saved is removed; the hourly cleanup, the audio
-      and picture limits, and their settings in Administration.
-- [x] Ended jobs, sessions and passing caches given their limits.
-- [x] The devices' side: pages looked at kept a week, pictures within
-      300 MB (50 MB in a browser), the downloads' size and an optional
-      limit in Settings, a removed download taking its lyrics and cover,
-      unsent plays and favorites kept through sign-out for the same
-      account, and the queue restored, paused, at start.
+The browser uses IndexedDB for documents, the queue and pending changes
+when available. If storage fails, changes held only in memory can disappear
+when the tab closes. The web app has no persistent audio downloads.

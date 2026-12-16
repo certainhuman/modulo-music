@@ -1,55 +1,57 @@
-# What Modulo keeps
+# Storage and retention
 
-Modulo keeps what people made or chose, for as long as they want it, and
-lets go of the rest over time.
+Open **Administration → Storage** to see disk usage by category.
+**Cache** controls how much space temporary audio and pictures can use.
+These limits apply to specific caches. Total disk usage can be much higher.
 
-## Kept until someone removes it
+## Server data
 
-- Accounts, settings, libraries, followed artists, favorites, playlists,
-  collections and share links.
-- Your plays, and plays you [imported](../use/import.md).
-- The audio of anything in someone's library, favorites, a playlist, a
-  collection, or a share link.
-- Your music folder's files. Modulo never deletes a file it didn't save.
+Accounts, settings, library entries, favorites, playlists, collections,
+sidebar pins and plays remain until removed. Removing an import removes
+its listening history. [Public links](../use/share-links.md) expire or can
+be revoked.
 
-## Kept for a while
+The server protects audio referenced by a library, favorite, playlist,
+collection or active share link from cache cleanup. A play alone preserves
+the song's catalog entry, but its audio can expire. Normal cache cleanup
+excludes the [music folder](../music/music-folder.md).
 
-| What | For how long |
+| Temporary data | Default retention |
 |---|---|
-| Songs streamed but not saved | 6 hours after last played, or 30 days if played 3 times in a month; within 20 GB |
-| Pictures nothing saved needs | Within 2 GB |
-| Songs converted for slow connections | A week, within 5 GB |
+| Unsaved streamed audio | 6 hours since last play, or 30 days for songs played at least 3 times in 30 days. The cache has a 20 GB limit. |
+| Pictures unrelated to saved music | Up to 2 GB |
+| Converted audio | A week since last use, up to 5 GB |
 | Finished fetches and upgrades | 30 days |
-| Signed-in devices | 180 days unused |
+| Inactive sign-in sessions | 180 days |
 
-Change the first two in **Administration** → **Cache**. The server tidies up
-every hour.
+Adjust the first two rows under **Administration → Cache**. The server
+runs cleanup hourly. A restart ends listen parties and guest links and
+clears cached search results and live transfer progress. Pending jobs resume.
 
-## Only in memory
+## Files under `/data`
 
-Listen parties and their links, searches, and how far upgrades have got.
-They go when the server restarts.
+| Path | Contents |
+|---|---|
+| `modulo.db` | Database, including account data, settings and catalog records |
+| `audio/` | Fetched audio unless saved in the music folder |
+| `art/` | Album covers and artist photos |
+| `streaming/` | Temporary stream files |
+| `transcodes/` | Audio converted for slower connections |
+
+See [Backups](backups.md) for what to copy.
 
 ## On your devices
 
-- **Downloads**, until you remove them.
-- **What you last saw** of your library, playlists and pages, so they show
-  offline.
-- **Pictures**, up to about 300 MB.
-- **Plays and hearts** not yet sent, until the server has them.
-- **Your queue**, back where it was, paused, when the app starts.
+Installed apps keep [downloads and a temporary song cache](../use/offline.md).
+They also cache pictures (about 300 MB), recently viewed pages and library
+lists. Your queue reopens paused. Search history clears on sign-out.
+Pending plays and favorite changes can sync when the same account returns.
+Switching accounts discards unsent changes.
 
-The apps keep a sign-in token, never your password: in the system's own
-store on computers and Apple devices (Credential Manager, Keychain, Secret
-Service), and in Modulo's private storage on Android. A browser keeps it in
-a cookie.
+The web app can store pages, the queue and pending changes between visits.
+It holds pictures in memory (about 50 MB). It needs the server to play music.
 
-## Where `/data` goes
-
-| Folder | What |
-|---|---|
-| `modulo.db` | The database: everything but audio and pictures. |
-| `audio/` | Music Modulo fetched, unless saved into your music folder. |
-| `art/` | Covers and artist photos. |
-| `streaming/` | Songs being streamed. |
-| `transcodes/` | Songs converted for slow connections. |
+Apps save a sign-in token. Windows uses Credential Manager, macOS and iOS
+use Keychain, and Linux uses Secret Service. If iOS refuses Keychain access,
+the app uses its preferences. Android uses private app storage. The web app
+uses a session cookie.

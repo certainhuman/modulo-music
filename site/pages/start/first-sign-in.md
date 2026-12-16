@@ -1,37 +1,46 @@
-# First sign-in
+# Create the first administrator account
 
-A new server has no accounts. The first one you make is its
-**administrator**, who runs the server from the app.
+!!! warning "Set up the administrator before allowing public access"
+    Anyone who can reach a new server can claim the first account.
 
-!!! warning "Do this first"
-    Until an account exists, anyone who can reach the server can claim it.
-    Create yours before the server is reachable from the internet.
+1. Open `http://localhost:4650` on the server or use its network address
+   from another device, for example `http://192.168.1.20:4650`.
+   In an [installed app](apps.md), enter the **Server address** and select
+   **Connect**.
+2. Under **Create the first account**, enter a username and a password
+   of at least eight characters. Confirm the password and select **Create account**.
+3. Play a song from **Your library**. If you started with an empty folder,
+   try [an online search](../music/youtube-music.md) or
+   [add your files](../music/music-folder.md). If expected albums are
+   missing, check **Administration → Library** for [scan errors](../help.md#my-music).
 
 <div class="shots" markdown>
-![The sign-in page on a phone, for a server with no accounts: Create the first account](../images/first-account-phone.webp){ loading=lazy }
+![The first account form asks for a username and password and makes this account the administrator](../images/first-account-phone.webp){ loading=lazy }
 </div>
 
-1. Open the server's address in a browser, `http://<your server>:4650`, or
-   open one of the [apps](apps.md) and enter it under **Server address**.
-2. Modulo asks you to **Create the first account**. Choose a username and
-   a password.
-3. You're in. The library starts with whatever is in your music folder.
+## Sign in to an existing server
 
-## Next steps
+If you see **Sign in**, the server already has an account. Enter the
+username and password your administrator gave you.
 
-- **Set a contact.** MusicBrainz, where Modulo looks music up, asks every
-  server for a way to reach whoever runs it. Open the account menu (the
-  round button with your initial) → **Administration** → **Contact**, and
-  enter an email or web address. Without one, MusicBrainz may slow Modulo
-  down.
-- **Add people.** In **Administration** → **Accounts**, add an account for
-  each person. Each gets their own library, favorites and playlists.
-  [Accounts](../server/accounts.md) says who can see what.
-- **Check the sources.** **Administration** → **Audio sources**
-  lists where Modulo gets music. YouTube Music is on from the start;
-  [Soulseek and torrents](../music/better-audio.md) can be added.
+If you expected a new installation, verify the address. Restrict access
+while you check which data volume the server uses and who created the
+first account.
 
-!!! tip "The app warns about plain HTTP"
-    Signing in to a plain `http://` address that isn't on your own network
-    sends your password unencrypted. The app says so. To sign in from
-    outside, [add HTTPS](outside.md).
+## Configure the server
+
+Select your account picture and open **Administration**.
+
+- Modulo sends contact details to MusicBrainz and other
+  [metadata services](../server/settings.md). MusicBrainz may slow requests
+  without them. Under **Contact**, enter the operator's email or website.
+- In **Accounts**, select **Add account** for each person. Read
+  [who can see what](../server/accounts.md#who-sees-what) before granting
+  administrator access. Consider a second trusted administrator so
+  someone can reset your password if you forget it.
+- **Audio sources** shows whether YouTube Music is available. You can also
+  [configure sources for audio upgrades](../music/better-audio.md).
+
+Plain HTTP sends your password without encryption. The app warns you when
+it considers an HTTP address external. Set up [remote access](outside.md)
+before signing in away from home.

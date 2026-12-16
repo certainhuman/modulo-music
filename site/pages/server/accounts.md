@@ -1,53 +1,50 @@
 # Accounts and administrators
 
-Everyone on the server has their own account: their own library, favorites,
-playlists and listening history. The music behind them is shared.
+Everyone uses the same music catalog. Each account has its own library,
+favorites, playlists and listening history.
 
-## Adding people
+## Add or change an account
 
-There's no sign-up page. An administrator adds each account in
-**Administration** → **Accounts**, and tells the person their username and
-password. They can change the password in Settings.
+After [first-time setup](../start/first-sign-in.md), only administrators
+can create accounts. Open **Administration → Accounts → Add account**.
+Give the person their username and temporary password privately. They
+can change their password under **Settings → Account**.
 
-From the menu beside each account, an administrator can:
+Use the menu beside an account to manage it.
 
-- make them an **administrator**, or no longer;
-- **disable** the account, which signs it out everywhere and keeps
-  everything for when it's enabled again;
-- **reset the password**, for someone who forgot theirs;
-- **delete** the account, and everything that's only theirs.
+| Action | Effect |
+|---|---|
+| Rename | The person uses the new username at the next sign-in. Existing sessions stay active. You can rename your own account. |
+| Grant or remove administrator access | Changes who can manage accounts, settings and sources. |
+| Disable | Signs the person out everywhere and revokes their public links. Re-enabling restores access to their library but leaves the links revoked. |
+| Reset password | Sets a new password and signs the person out on every device. |
+| Delete | Removes the account and its personal data. Other accounts keep their libraries. |
 
-There's always at least one administrator: nobody can demote, disable or
-delete themselves.
+You can't demote, disable or delete yourself.
+
+!!! warning "Who can reset a password"
+    An administrator who resets someone's password can sign in as that
+    person and see their private data.
 
 ## Who sees what
 
-| | Who sees it |
+| Information | Who can see it in Modulo |
 |---|---|
-| Your library, favorites, playlists and plays | You, and anyone you share a playlist or collection with. |
-| Your statistics and years | You alone. |
-| Shared playlists and collections | Those you share them with. |
-| Account names | Everyone on the server, to share with. |
-| Songs that failed to fetch or upgrade | Administrators, by title and artist, never by who. |
+| Your library, favorites, history and statistics | Your account. Plays can contribute to server-wide rankings. |
+| Playlists and collections | Owners and people with access, including through a collection or a public playlist link. Other library contents stay private. |
+| Account names | Everyone on the server, so they can choose whom to share with. |
+| Role, creation date, signed-in device count and last activity | Administrators. |
+| Failed fetches and upgrades | Administrators see the song, artist and error. The report omits who requested it. |
+| Public links | Anyone with a link can open it. Administrators can see who created each link and can change or revoke it. |
 
-!!! warning "Trust your administrators"
-    An administrator who resets your password can sign in as you, and see
-    everything of yours. Only make administrators of people you'd trust
-    with that.
+Even someone with **Can listen** access to a playlist can create a
+[public link](../use/share-links.md). See [playlist and collection permissions](../use/playlists.md).
 
-Administrators also see each account's name, role, when it was made, and
-how many devices are signed in.
+## Passwords and sessions
 
-## Passwords
+The server stores password hashes. Changing your own password signs you
+out on other devices. A session expires after 180 days of inactivity.
 
-- Passwords are stored only as hashes.
-- Changing your password signs you out on your other devices.
-- After 5 wrong passwords for one username, or 20 for any, from one
-  address, each new try waits longer, up to 15 minutes. Accounts are never
-  locked, so a stranger guessing can't lock you out.
-
-## Signed in
-
-A device stays signed in until it signs out, its account is disabled or
-deleted, or the password changes. A device unused for 180 days is signed
-out.
+From one IP address, five failed attempts for one username or 20 across
+usernames trigger a delay. Repeated failures increase the delay up to
+15 minutes. You can still sign in from another address.

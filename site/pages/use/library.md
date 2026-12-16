@@ -1,87 +1,90 @@
 # Library and search
 
-## Your library
+Your library contains albums you've added and artists you follow. Everyone
+on the server uses the same catalog of songs, albums and artists. When
+you add an album already in the catalog, Modulo reuses its details and
+audio. Albums scanned from files you supply in the
+[music folder](../music/music-folder.md) appear in everyone's library automatically.
 
-Your library is the albums you've added and the artists you follow. It's
-yours alone; the music behind it is shared by everyone on the server, so
-an album someone else has is added to yours at once.
+![Albums in Your library with pinned playlists and albums in the sidebar](../images/library-desktop.webp){ .shot loading=lazy }
 
-![The library on a computer: albums as covers, playlists and pinned albums in the sidebar, and a song playing in the bar](../images/library-desktop.webp){ .shot loading=lazy }
+## Play, save or download
 
-**Library** (in the sidebar on a computer, the third tab on a phone) has
-six lists, chosen by the chips at its top:
+Open a song or album menu by right-clicking on desktop or pressing and
+holding on a phone. Available actions depend on the server and device.
 
-- **All**: your collections, playlists, albums, artists and top songs.
-- **Albums**, as covers or rows, newest first or by title, artist or year.
-- **Artists** on your albums, and those you follow.
-- **Songs**: every song on your albums.
-- **Playlists**, with your favorite songs first.
-- **Collections**: albums and playlists gathered to share
-  ([Playlists](playlists.md#collections)).
-
-The search button at the end of the chips filters the list as you type.
-**Only downloads** shows just what's [on this device](offline.md).
-
-On a computer, ++ctrl+k++ searches your whole library from anywhere.
-
-## Search
-
-**Search** finds albums, songs and artists on MusicBrainz, and albums, songs
-and playlists on YouTube Music. It searches as you type.
-
-- **Tap a song** to play it at once; the rest of its album follows.
-- **Tap an album** to look inside without adding it. **Add to library**
-  adds it.
-- **Tap an artist** for their page: popular songs, albums, and
-  **Follow**.
-- **The heart** on any song makes it a favorite, even one you've never
-  added.
-
-Songs play by [streaming](../music/youtube-music.md) until the server has
-its own copy. Each song's row says where its audio is:
-
-| Mark | Means |
+| Action | What changes |
 |---|---|
-| Waves | Streams: nobody has a copy yet. |
-| Cloud with a tick | On your server. Its format follows, such as FLAC. |
-| Tick over a line, in color | Downloaded to this device too. |
+| **Play** | Modulo looks for audio. Playing a search result can add a song to the catalog without adding the album to your library. |
+| **Add to library** | Saves the album to your account. Some songs may still need audio. |
+| **Keep on server** | Asks the server to fetch missing audio. Check the album for progress. On some servers this is **Get audio**. |
+| **Download** | Saves audio on this device for [offline playback](offline.md). Downloading an album also adds it to your library. |
+| **Find better audio** | Searches configured [upgrade sources](../music/better-audio.md). A replacement affects everyone using the server copy. |
+| **Remove from library** | Removes the album from your library and its download on this device. Original music files stay in place. |
 
-**Paste a link** to YouTube, YouTube Music, Bandcamp or SoundCloud, or a
-Modulo [share link](share-links.md), into Search to add what it points at.
+## Browse your library
 
-## Albums and artists
+Open **Your library** in the sidebar or **Library** on a phone. **All**
+shows an overview. Choose **Albums**, **Artists**, **Songs**,
+**Playlists** or **Collections** to browse one list. **Songs** includes
+the songs on your saved albums. **Artists** includes their artists and
+the ones you follow.
 
-An album's page has **Play**, **Shuffle**, a **+** to add it to your
-library, **Download**, and a menu: **Play next**, **Add to queue**,
-**Start radio**, **Keep on server**, **Find better audio**, **Add to
-collection**, **Share link** and **Refresh**, which reads it again from
-where it came from.
+- The search icon filters the current list. **Only downloads** filters
+  by what you've downloaded to this device.
+- On desktop, ++ctrl+k++ searches across your library from any page.
+- Choose **Pin to sidebar** from an album, playlist, artist or collection
+  menu to keep a shortcut on desktop. Your pins sync across devices.
+  **Unpin from sidebar** removes the shortcut.
 
-Any song's menu (the **⋯** at the end of its row, a right click, or a long
-press on a phone) plays it next, adds it to the queue or a playlist,
-starts radio, shares it, or finds better audio.
+## Search online
+
+Open **Search** or press ++ctrl+f++. Results appear as you type. For a
+one-letter search, press Enter. Add the artist's name to narrow the results.
+
+- Select a song to play it when streaming is available. If there's a
+  match, the rest of its album can follow. If no match is available,
+  the current song keeps playing. Try [a link](../music/youtube-music.md#add-music-from-a-link)
+  or a local file.
+- Open an album to preview the tracks. **Refresh** updates the album's
+  details and artwork from its sources.
+- Open an artist to see releases and popular songs. **Follow** adds the
+  artist to your library.
+- Select the heart to add a song to [Favorite songs](playlists.md).
+- Paste a [share link](share-links.md) from this server to open the
+  shared music.
+
+## Audio availability
+
+| Label | Meaning |
+|---|---|
+| **Streams** (waves) | Modulo needs an online source to play this song. |
+| **On your server** (cloud with a check mark) | The server has an audio file. |
+| **Downloaded** (colored check mark over a line) | This device has a copy that plays offline. |
+| **Partly downloaded** | Only some songs on the album are downloaded. |
+| **No audio** | Modulo has no playable source for this song. |
 
 ## Home
 
-**Home** opens with shortcuts to your favorites, recent albums and
-playlists, then rows to explore: **Jump back in**, **New from artists you
-follow**, **Recently added**, what others on the server are playing,
-artists like the ones you play, and more.
+**Jump back in** shows recent albums. **New from artists you follow**
+shows recent releases. **Others here are playing** shows albums played
+by at least two other people in the past month, without naming listeners.
 
-## Keyboard
+## Keyboard shortcuts
 
-On a computer:
-
-| Keys | Does |
+| Keys | Action |
 |---|---|
 | ++space++ | Play or pause |
 | ++ctrl+k++ | Search your library |
-| ++ctrl+f++ | Go to Search |
-| ++alt+left++ | Back |
+| ++ctrl+f++ | Open Search |
+| ++alt+left++ | Go back |
 | ++ctrl+left++, ++ctrl+right++ | Previous or next song |
-| ++esc++ | Close the full player |
+| ++left++, ++right++ | Seek five seconds in the full player |
+| ++up++, ++down++ | Adjust volume in the full player |
+| ++l++ | Toggle Lyrics in the full player |
+| ++q++ | Toggle Up next in the full player |
+| ++d++ | Toggle Devices in the full player |
+| ++f11++ | Toggle full screen on Windows and Linux |
+| ++esc++ | Exit full screen first, then close the full player |
 
-In the full player: ++left++ and ++right++ skip five seconds, ++up++ and
-++down++ change the volume, ++l++ ++q++ ++d++ show lyrics, up next and
-devices, and ++f11++ fills the screen. On a Mac, ++cmd++ takes the place of
-++ctrl++.
+On macOS, use ++cmd++ in place of ++ctrl++.

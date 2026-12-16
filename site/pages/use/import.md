@@ -1,52 +1,55 @@
 # Import from Spotify, Apple Music or YouTube Music
 
-Bring in your playlists, liked songs, saved albums, followed artists and
-listening history from the export each service gives you.
+Import playlists, liked songs, saved albums, followed artists and
+listening history from an export. Modulo looks up the music separately.
+An import doesn't transfer audio files or stay connected to the service.
 
 ## Get your export
 
 === "Spotify"
 
-    At [spotify.com/account/privacy](https://www.spotify.com/account/privacy/),
-    under **Download your data**. Playlists and library come in a few days.
-    Ask for **Extended streaming history** too, for every play: that takes
-    up to 30 days.
+    Request your account data on [Spotify's privacy page](https://www.spotify.com/account/privacy/).
+    Request **Extended streaming history** as well for your full play history.
 
 === "Apple Music"
 
-    At [privacy.apple.com](https://privacy.apple.com), **Request a copy of
-    your data**, choosing **Apple Media Services**.
+    At [Apple Data and Privacy](https://privacy.apple.com), request a copy
+    of your data and choose **Apple Media Services**. If you select files
+    individually and playlists refer to songs by number, include
+    `Apple Music Library Tracks.json`.
 
 === "YouTube Music"
 
-    At [takeout.google.com](https://takeout.google.com), choose only
-    **YouTube and YouTube Music**, with history set to **JSON**.
+    In [Google Takeout](https://takeout.google.com), select **YouTube and
+    YouTube Music**. Choose JSON for history, especially if the HTML export
+    failed to load. Ordinary YouTube views don't count as music plays.
 
-The service emails you a zip when it's ready.
+Download the export when the service says it's ready.
 
-## Bring it in
+## Import the files
 
-1. Open **Settings** → **Import**.
-2. **Choose an export**: the zip, or files from it.
-3. Modulo reads it on your device and shows what's in it: playlists, liked
-   songs, albums, artists and plays. Untick what you don't want.
-4. **Import**.
+1. Open **Settings → Account → Import → Choose an export**. You can also
+   choose **Import listening history** on the [Listening page](statistics.md).
+2. Select one or more ZIP files or the extracted files.
+3. Modulo reads the files on your device. Review the lists and plays and
+   clear the checkboxes for anything you want to leave out.
+4. Select **Import**. Only the selected data goes to your server.
+   The export file stays on your device.
 
-Only what you ticked is sent, never the file itself. Then the server finds
-each song, in the background: a large history can take hours. The page
-shows how far along each import is.
+Use **Try again** if sending stops. The server matches songs in the
+background and resumes after a restart. Large imports can take hours.
+Open the import to check progress. **Find** opens a search for a missing item.
 
-## What you get
+## Check the results
 
-- **Playlists** of the songs found, in their order.
-- **Liked songs** become favorites.
-- **Saved albums** go into your library, and **artists** are followed.
-- **Plays** count toward your [statistics and years](statistics.md), and
-  nothing else: they don't change what's popular on the server, or radio.
+- Playlists contain matched songs in their original order.
+- Liked songs become favorites. Modulo fetches missing audio on first play.
+- Matched albums go into your library. Modulo follows artists it can
+  identify from matched songs or albums in the same import.
+- Even unmatched plays can count toward your statistics. Imported history
+  doesn't change server popularity rankings, recommendations or radio.
 
-Modulo only takes a song it's sure is the same: same title, artist and
-version. What it couldn't find is listed under the import, each with
-**Find** to search for it yourself.
-
-Importing the same export again adds nothing twice. **Remove** takes away an
-import's plays; the playlists, favorites and albums it made stay yours.
+Importing again skips duplicate plays and appends missing songs to
+playlists previously imported from the same service under the same name.
+**Remove** deletes the import record and its plays. Playlists, favorites,
+albums and follows remain.

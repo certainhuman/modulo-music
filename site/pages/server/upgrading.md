@@ -1,65 +1,45 @@
-# Upgrading
+# Upgrade Modulo
 
-Upgrade the server first, then the apps. Apps and servers of different
-versions work together: an older app does without what's new.
+[Back up your data](backups.md) before changing the server image.
+If the new release migrates the database, rolling back may require the
+old image **and** the matching backup.
 
-!!! tip "Back up first"
-    The server updates its database when it starts, and an older server
-    can't open it afterward. [Back up](backups.md) `/data` if you might
-    want to go back.
+Upgrade the server first, then the apps. Apps use the features the server
+advertises, so newer features may be unavailable until both are updated.
 
-## With Modulo's compose.yaml
+## With the supplied Compose file
 
-From the folder you cloned:
+Check `MODULO_IMAGE` in `.env`. If you haven't overridden the image,
+run these commands from the repository folder.
 
 ```bash
 git pull
 docker compose up -d
 ```
 
-The new `compose.yaml` names the new version, which Docker downloads, and
-the container is replaced by one from the new image, with the same data.
-If you [build it yourself](../start/server.md#build-it-yourself), run
-`docker compose up -d --build` instead. `docker image prune` removes the
-old image afterward.
+The updated Compose file selects the release image. If you
+[build locally](../start/server.md#build-it-yourself), run
+`docker compose up -d --build` after `git pull` instead.
 
-## With your own Compose file
+## With a custom image or Compose file
 
-1. Change the version at the end of `image:` to the new one. The
-   [releases](https://github.com/certainhuman/modulo-music/releases) list
-   them.
-2. Recreate the container: `docker compose up -d`, or on TrueNAS, edit the
-   app and save it.
+- **Fixed version** — update the tag in `MODULO_IMAGE` or `image:` to the
+  desired [release](https://github.com/certainhuman/modulo-music/releases)
+  and run `docker compose up -d`. On TrueNAS, edit the app and save it.
+- **Moving tag** such as `latest` — run `docker compose pull --policy always server`
+  and then `docker compose up -d`. Use the actual service name if you changed it.
+- **Release archive** — load the new image with `docker load -i`, update
+  the image name to `modulo-server:<version>` and recreate the container.
 
-With `ghcr.io/certainhuman/modulo-music:latest` instead, download the
-newest and recreate the container:
+A restart alone keeps the previous image. Check `docker compose ps` for
+a healthy container and **Administration → Server** for the running
+version. Play a song before discarding any backup.
 
-```bash
-docker compose pull
-docker compose up -d
-```
+## Update the apps
 
-Restarting the container alone keeps the old image.
+Follow the [installation instructions](../start/apps.md) for your
+platform. On Android, install the new APK over the old one. SideStore
+lists iOS updates. Reload the web app to use the server's new build.
 
-## From a release file
-
-If you loaded `modulo-server-<version>.tar.gz` from a release, load the new
-one, change `image:` to `modulo-server:<version>`, and recreate the
-container as above.
-
-## The apps
-
-- **Windows, macOS, Linux:** download the new version, as you
-  [installed](../start/apps.md) it.
-- **Android:** install the new `.apk` over the old one.
-- **iPhone and iPad:** SideStore offers each new version as an update.
-- **Web:** nothing to do. It's always the server's own.
-
-## yt-dlp
-
-Upgrading brings the latest yt-dlp. In between, when YouTube Music stops
-working, update yt-dlp in place:
-
-```bash
-docker compose exec server yt-dlp -U
-```
+For YouTube playback errors between releases, see
+[Update yt-dlp](../music/youtube-music.md#keeping-yt-dlp-current).

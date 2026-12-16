@@ -1,50 +1,57 @@
 # Favorites, playlists and collections
 
-All of them live on the server, so they're the same on every device you
-sign in on.
+A playlist contains songs. A collection groups albums and playlists.
+Both sync across devices signed in to your account.
 
 ## Favorites
 
-Every song has a heart. **Favorite songs**, first among your playlists,
-lists them newest first. The server keeps a copy of every favorite, so they
-play quickly. Turn on **Download** on Favorite songs to keep every favorite
-on the device too.
+Select a song's heart to add it to **Favorite songs**. Select it again
+to remove it. Favorites appear newest first at the top of **Playlists**.
+Modulo tries to fetch missing audio. [Imported likes](import.md) wait
+until first play. Select **Download** on Favorite songs to keep a copy
+on this device.
 
 ## Playlists
 
-- **Add a song:** its menu → **Add to playlist**, or a new one made on the
-  spot.
-- **Reorder:** drag a song by its handle.
-- **Rename, share or delete:** the playlist's own menu.
+1. Open a song's menu and choose **Add to playlist**. Select a playlist
+   or create one.
+2. Open the playlist and drag a song by its handle to reorder it. A song
+   can appear more than once. Use the song's menu to remove one entry.
+3. Use the playlist menu to rename, share or delete the playlist.
 
-A playlist can hold a song more than once, and songs without audio yet.
+Songs without playable audio stay on the list. Modulo skips them during
+playback.
 
-### Sharing a playlist
+### Share a playlist
 
-**Share…** in a playlist's menu lists everyone on the server. Choose for
-each **Can listen** or **Can change** (add, remove and move songs). Only you
-can rename it, delete it, or change who it's shared with.
+Choose **Share…** in the playlist menu and set each person's access.
 
-Playlists shared with you are listed apart, with who they're from. Their
-menu can **save a copy** of your own, or stop showing them.
+- **Not shared** removes direct access.
+- **Can listen** allows playback and saving a separate copy.
+- **Can change** also allows adding, removing and reordering songs.
 
-To share with someone who isn't on the server, make a
-[share link](share-links.md).
+Only the owner can rename or delete the playlist or change its permissions.
+Anyone who can view the playlist can create a [public link](share-links.md),
+even with **Can listen** access. Their link stops working if they lose
+access to the playlist.
+
+Playlists shared with you appear separately with the owner's name. Use
+the menu to save your own copy or stop showing a shared playlist.
 
 ## Collections
 
-A collection gathers albums and playlists under one name, to share: a road
-trip, Sunday mornings, the children's music.
+1. Open **Library → Collections → New collection** or use **+** in
+   the desktop sidebar.
+2. Choose **Add to collection** from an album or playlist menu.
+   In list view, drag the handles to change the order.
+3. **Play** follows the collection order. **Shuffle** randomizes playback.
+   **Download** keeps the collection on this device and follows changes.
 
-- **Make one:** the sidebar's **+**, or **Add to collection** in any
-  album's or playlist's menu.
-- **Play it:** **Play** and **Shuffle** play everything in it, in order.
-- **Share it:** **Share** in its menu opens **Who can see it**: choose
-  **Not shared**, **Listen** or **Change** for everyone on the server, and
-  for each person if they differ.
-- **Download it:** **Download** keeps all of it on the device, and follows
-  it as things are added or taken out.
+To share a collection, choose **Share → Who can see it**. Select
+**Not shared**, **Listen** or **Change** for everyone on the server.
+Set individual exceptions as needed.
 
-A playlist of yours in a shared collection can be played by everyone who
-can see the collection. A playlist someone else put there shows only to
-those it's shared with.
+When a playlist owner adds their playlist, collection members can listen
+while the playlist stays in the collection and its owner retains access.
+If someone else adds that playlist, only people who already have access
+can see it.

@@ -1,59 +1,68 @@
 # Better audio
 
-Ask for better audio for a song or an album, and Modulo looks for a
-better copy, lossless where it can, and swaps it in when it finds one. It
-looks through **Soulseek** and **Prowlarr with qBittorrent**, which an
-administrator sets up in **Administration** → **Audio sources**.
-Both are off until then.
+An administrator can enable Soulseek or Prowlarr with qBittorrent under
+**Administration → Audio sources**. Both start disabled. Once configured,
+anyone on the server can request an upgrade.
 
-!!! warning "What you fetch is your responsibility"
-    Check that you're allowed to download the music you ask for, where you
-    live. Soulseek and torrents also share what you download with others.
+Check that you have permission to download and share the music.
+Your download client may share files with other people.
 
-## Asking for it
+## Request an upgrade
 
-- **A song:** its menu (hold it, on a phone) → **Find better audio**.
-- **An album:** its menu → **Find better audio**, for every song.
+Open a song's menu and select **Find better audio**. On a phone, press
+and hold the song. Use the album menu to request every track at once.
+You can close the app while the server works.
 
-The song's row shows how it's going: an hourglass while it waits, a
-magnifier while it searches, a ring that fills as it downloads, and a
-sparkle once better audio has arrived. Point at the mark for words.
+Modulo compares format, resolution, bitrate and duration. An automatic
+upgrade may still be lossy. If no copy qualifies, your current audio stays
+in place. A successful upgrade changes the server copy for everyone.
 
-**Upgrades**, in the account menu, lists every upgrade you asked for.
-Press one to see where it is, **Stop** it, **Look again**, or pick another
-copy from **Copies** with **Use**.
+!!! warning "Which files can change"
+    Modulo can delete an older copy it saved, even in your
+    [music folder](music-folder.md). It leaves files you supplied alone.
 
-Modulo only keeps a copy that's really better (lossless before lossy, then
-higher resolution, then bitrate) and as long as the song. If none is, the
-song plays as before. The old copy it fetched is deleted; files in your
-music folder never are.
+## Check progress
 
-Downloads can take minutes or hours: people on Soulseek send one file at a
-time, and torrents need seeders. You can close the app meanwhile.
+Select your account picture and choose **Upgrades** to see pending requests
+and results from the past week. Open a song to see transfer progress or
+why the upgrade failed. **Stop** cancels a request and **Look again**
+starts a new search.
 
-## Soulseek
+**Copies → Use** selects a specific file and overrides the normal quality
+and duration checks. Check the recording and length before choosing it.
 
-Modulo uses Soulseek through [slskd](https://github.com/slskd/slskd), which
-you run beside it, signed in with its own Soulseek account and sharing its
-own files, as the network expects.
+## Set up upgrade sources (administrators)
 
-1. Run slskd, and give it an API key in its configuration
-   (`web.authentication.api_keys`, with `role: ReadWrite`).
-2. Mount slskd's downloads folder into Modulo's container, read-only:
+The server needs read access to each client's completed downloads. Use
+paths and service addresses reachable from the Modulo container. Recreate
+the container after changing volume mounts. Use service names for
+containers on the same Docker network. Inside Modulo's container,
+`localhost` refers to Modulo itself.
+
+**Check** saves changes before testing them. After a successful check,
+return to **Audio sources** and switch the provider on. Drag to reorder
+providers.
+
+### Soulseek
+
+1. Run [slskd](https://github.com/slskd/slskd) with a Soulseek account.
+   Configure its shared files and create an API key under
+   `web.authentication.api_keys` with `role: ReadWrite`.
+2. Add a read-only mount under the existing `services.server.volumes`
+   list. Replace the host path with slskd's completed downloads folder.
 
     ```yaml
-        volumes:
-          - /srv/slskd/downloads:/downloads/slskd:ro
+    - /srv/slskd/downloads:/downloads/slskd:ro
     ```
 
-3. In **Administration** → **Audio sources** → **Soulseek**, enter
-   slskd's address (such as `http://slskd:5030`), the API key, and the
-   downloads folder as Modulo sees it (`/downloads/slskd`). **Check** it,
-   then **Save**.
+3. In **Administration → Audio sources → Soulseek**, enter slskd's address
+   (for example `http://slskd:5030`), API key and the path Modulo sees
+   (`/downloads/slskd`). Select **Check**.
 
-Modulo copies what it needs; slskd keeps its file and shares it on.
+Modulo copies the selected file. Manage the original download and
+sharing rules in slskd.
 
-## Prowlarr and qBittorrent
+### Prowlarr and qBittorrent
 
 [Prowlarr](https://prowlarr.com) finds torrents, and
 [qBittorrent](https://www.qbittorrent.org) downloads them.
@@ -62,15 +71,8 @@ Modulo copies what it needs; slskd keeps its file and shares it on.
    read-only, as for slskd.
 2. In **Administration** → **Audio sources** → **Prowlarr**, enter
    Prowlarr's address and API key, qBittorrent's Web UI address, username
-   and password, and its downloads folder as Modulo sees it. **Check** it,
-   then **Save**.
+   and password, and the downloads path Modulo sees. Select **Check**.
 
-Modulo adds torrents under the category `modulo`, downloading only the
-files it wants. They keep seeding under qBittorrent's rules: give the
-`modulo` category a ratio or time limit there if they shouldn't seed for
-ever.
-
-## Order
-
-Drag the sources in **Administration** → **Audio sources** into the order
-they're asked in.
+Modulo selects files from torrents in the `modulo` category. qBittorrent
+keeps the downloads and applies its seeding rules. Set a ratio or time
+limit there if needed.

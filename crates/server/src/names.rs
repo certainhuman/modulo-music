@@ -345,6 +345,27 @@ pub fn versions(title: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// How many times `text` says "live", as a word of its own: once in "Song
+/// (Live at Brixton)", twice in "Live Forever (Live)", never in "Alive".
+pub fn live_count(text: &str) -> usize {
+    key(text).split(' ').filter(|word| *word == "live").count()
+}
+
+/// Words that, anywhere in a release's name, say it was recorded at a
+/// concert: "Live at Brixton Academy", "MTV Unplugged", "In Concert".
+const CONCERT: &[&str] = &["live", "unplugged", "concert"];
+
+/// Whether a release's name says it is a recording of a concert: by its
+/// words, or by being named for a date, as "2010-09-26: Anoeta" is.
+pub fn names_a_concert(release: &str) -> bool {
+    let bytes = release.trim().as_bytes();
+    let dated = bytes.len() >= 10
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[7] == b'-';
+    dated || key(release).split(' ').any(|word| CONCERT.contains(&word))
+}
+
 /// Whether `text` names a take that is rarely what a search means.
 pub fn unwanted_in(text: &str) -> Vec<&'static str> {
     let folded = format!(" {} ", key(text));
@@ -513,6 +534,36 @@ mod tests {
         assert!(stripped_takes("Instrumentalist").is_empty());
         assert!(stripped_takes("Institution").is_empty());
         assert!(stripped_takes("Secret Knock").is_empty());
+    }
+
+    #[test]
+    fn live_is_counted_as_a_word_of_its_own() {
+        assert_eq!(
+            live_count("Settle (Live at Brixton Academy, London, 2012)"),
+            1
+        );
+        assert_eq!(live_count("Song - LIVE"), 1);
+        assert_eq!(live_count("Live Forever (Live at Knebworth)"), 2);
+        assert_eq!(live_count("Alive"), 0);
+        assert_eq!(live_count("Delivered"), 0);
+        assert_eq!(live_count("Settle"), 0);
+    }
+
+    #[test]
+    fn concerts_are_told_by_their_releases_names() {
+        for release in [
+            "Live at Brixton Academy",
+            "Beacon (Live)",
+            "MTV Unplugged in New York",
+            "In Concert",
+            "Live/Dead",
+            "2010-09-26: Anoeta, San Sebastián",
+        ] {
+            assert!(names_a_concert(release), "{release}");
+        }
+        for release in ["Beacon", "Alive", "1999", "Black Hole Superette"] {
+            assert!(!names_a_concert(release), "{release}");
+        }
     }
 
     #[test]

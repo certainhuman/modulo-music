@@ -385,11 +385,12 @@ async fn copies_that_are_not_as_long_or_not_better_are_thrown_away() {
 }
 
 #[tokio::test]
-async fn an_instrumental_is_not_taken_for_the_song_however_good_it_is() {
+async fn an_instrumental_or_live_take_is_not_taken_for_the_song_however_good_it_is() {
     let source = Offering::new(vec![
         offer("Instrumental", flac(), Delivers::Lossless),
         offer("Karaoke Version", flac(), Delivers::Lossless),
         offer("a cappella", flac(), Delivers::Lossless),
+        offer("Live at the Astoria", flac(), Delivers::Lossless),
         offer("flac", flac(), Delivers::Lossless),
     ]);
     let setup = setup(vec![source.clone()]).await;
@@ -401,7 +402,7 @@ async fn an_instrumental_is_not_taken_for_the_song_however_good_it_is() {
     let status = setup.status().await;
     assert_eq!(status["state"], "done");
     // They are still offered, for a person to choose.
-    assert_eq!(status["offers"].as_array().unwrap().len(), 4);
+    assert_eq!(status["offers"].as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]

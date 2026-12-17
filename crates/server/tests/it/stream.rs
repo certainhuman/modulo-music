@@ -1047,3 +1047,189 @@ async fn a_far_jump_to_the_end_is_asked_of_the_source_by_where_it_starts() {
     );
     assert_eq!(body, song[9_000_000..]);
 }
+
+/// A source that lists the same songs for every search, in its order, as
+/// YouTube Music lists them, and streams the one chosen.
+struct Listing {
+    songs: Vec<Candidate>,
+    audio_server: String,
+    streamed: Mutex<Vec<String>>,
+}
+
+impl Source for Listing {
+    fn key(&self) -> &'static str {
+        "youtube"
+    }
+    fn name(&self) -> &'static str {
+        "YouTube Music"
+    }
+    fn can_stream(&self) -> bool {
+        true
+    }
+    fn find<'a>(
+        &'a self,
+        _wanted: &'a Wanted,
+    ) -> BoxFuture<'a, Result<Vec<Candidate>, SourceError>> {
+        Box::pin(async move { Ok(self.songs.clone()) })
+    }
+    fn stream<'a>(
+        &'a self,
+        candidate: &'a Candidate,
+    ) -> BoxFuture<'a, Result<StreamTarget, SourceError>> {
+        Box::pin(async move {
+            self.streamed.lock().unwrap().push(candidate.id.clone());
+            Ok(StreamTarget {
+                url: format!("{}/videoplayback?id={}", self.audio_server, candidate.id),
+                expires_at: None,
+            })
+        })
+    }
+    fn fetch<'a>(
+        &'a self,
+        _candidate: &'a Candidate,
+        _into: &'a Path,
+    ) -> BoxFuture<'a, Result<PathBuf, SourceError>> {
+        Box::pin(async { Err(SourceError("not in these tests".to_owned())) })
+    }
+}
+
+/// A song of The Placeholders as YouTube Music lists it.
+fn listed(id: &str, title: &str, length_ms: i64) -> Candidate {
+    Candidate {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        duration_ms: Some(length_ms),
+        detail: Some("The Placeholders".to_owned()),
+        ..Candidate::default()
+    }
+}
+
+/// Streams a song as the radio adds it, on no album of the catalog's but
+/// from `album`, a release group of the kinds given, with a source that
+/// lists `songs` for it. Returns the IDs of those streamed.
+async fn stream_lone_song(
+    title: &str,
+    length_ms: u64,
+    album: (&str, &[&str]),
+    songs: Vec<Candidate>,
+) -> Vec<String> {
+    use modulo_server::catalog::import;
+    use modulo_server::musicbrainz::model::{
+        Artist, ArtistCredit, Recording, RecordingRelease, RecordingReleaseGroup,
+    };
+    use uuid::Uuid;
+
+    let musicbrainz = MockServer::start().await;
+    let audio_server = MockServer::start().await;
+    mount_audio(&audio_server).await;
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir(data.path().join("audio")).unwrap();
+    let source = Arc::new(Listing {
+        songs,
+        audio_server: audio_server.uri(),
+        streamed: Mutex::new(Vec::new()),
+    });
+    let TestApp { state, router, .. } = TestApp::on(&musicbrainz)
+        .admin()
+        .data_in(data.path())
+        .fetch_from(vec![source.clone()])
+        .build()
+        .await;
+    let (album, kinds) = album;
+    let recording = Recording {
+        id: Uuid::from_u128(1),
+        title: title.to_owned(),
+        length: Some(length_ms),
+        artist_credit: vec![ArtistCredit {
+            name: "The Placeholders".to_owned(),
+            joinphrase: String::new(),
+            artist: Artist {
+                id: Uuid::from_u128(2),
+                name: "The Placeholders".to_owned(),
+                sort_name: "Placeholders, The".to_owned(),
+                disambiguation: None,
+                kind: Some("Group".to_owned()),
+                country: None,
+                score: None,
+                provisional: false,
+            },
+        }],
+        first_release_date: None,
+        releases: vec![RecordingRelease {
+            title: album.to_owned(),
+            status: Some("Official".to_owned()),
+            date: Some("2012-06-01".to_owned()),
+            release_group: Some(RecordingReleaseGroup {
+                id: Uuid::from_u128(3),
+                title: Some(album.to_owned()),
+                primary_type: Some("Album".to_owned()),
+                secondary_types: Some(kinds.iter().map(|kind| (*kind).to_owned()).collect()),
+            }),
+        }],
+        score: None,
+    };
+    let track = import::import_recording(&state.db, &recording)
+        .await
+        .unwrap();
+
+    let request = Request::get(format!("/api/v1/catalog/tracks/{track}/stream"));
+    let (status, _, _) = send_raw(&router, request.body(Body::empty()).unwrap()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    source.streamed.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_live_take_listed_first_is_not_streamed_for_the_studio_song() {
+    // The concert is as long as MusicBrainz says the song is; the album's
+    // own song is seven seconds shorter, and listed after it.
+    let streamed = stream_lone_song(
+        "Night Swim",
+        239_007,
+        ("Invented Album", &[]),
+        vec![
+            listed(
+                "live",
+                "Night Swim (Live at the Invented Hall, London, 2012)",
+                239_000,
+            ),
+            listed("studio", "Night Swim", 232_000),
+        ],
+    )
+    .await;
+
+    assert_eq!(streamed, ["studio"]);
+}
+
+#[tokio::test]
+async fn a_song_of_a_live_album_streams_its_live_take() {
+    let streamed = stream_lone_song(
+        "Night Swim",
+        276_000,
+        ("Live at the Invented Hall", &["Live"]),
+        vec![
+            listed("studio", "Night Swim", 232_000),
+            listed("live", "Night Swim (Live at the Invented Hall)", 276_000),
+        ],
+    )
+    .await;
+
+    assert_eq!(streamed, ["live"]);
+}
+
+#[tokio::test]
+async fn a_studio_song_named_live_streams_itself_not_its_live_take() {
+    // Both as long: the word in the song's own name is no take.
+    let streamed = stream_lone_song(
+        "Live Wire",
+        239_007,
+        ("Invented Album", &[]),
+        vec![
+            listed("live", "Live Wire (Live at the Invented Hall)", 239_000),
+            listed("studio", "Live Wire", 239_000),
+        ],
+    )
+    .await;
+
+    assert_eq!(streamed, ["studio"]);
+}

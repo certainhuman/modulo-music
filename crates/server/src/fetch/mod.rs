@@ -275,8 +275,8 @@ pub trait Source: Send + Sync {
 /// must match.
 ///
 /// Either way, a candidate that is [`another_take`] of the song, such as
-/// its instrumental, is never taken: it is as long as the song, and has
-/// its title.
+/// its instrumental or a live recording, is never taken: it can be as long
+/// as the song, and has its title.
 pub fn choose<'a>(wanted: &Wanted, candidates: &'a [Candidate]) -> Option<&'a Candidate> {
     let wanted_words: Vec<String> = words(&wanted.title).collect();
     let title_fits = |candidate: &&Candidate| {
@@ -354,7 +354,8 @@ fn names_another_version(wanted: &Wanted, title: &str) -> bool {
 
 /// Whether `name`, a candidate's title or file name, names a take of the
 /// song without its voice, or with only it ("Instrumental", "A Cappella",
-/// "Karaoke"), that the track is not, by its title or its album's.
+/// "Karaoke"), or a [live](adds_live) one, that the track is not, by its
+/// title or its album's.
 pub fn adds_a_take(wanted: &Wanted, name: &str) -> bool {
     let ours = names::stripped_takes(&wanted.title);
     let album = wanted
@@ -365,6 +366,17 @@ pub fn adds_a_take(wanted: &Wanted, name: &str) -> bool {
     names::stripped_takes(name)
         .iter()
         .any(|take| !ours.contains(take) && !album.contains(take))
+        || adds_live(wanted, name)
+}
+
+/// Whether `name` is of a live recording the track is not: it says "live"
+/// more often than the track's title and artist do, as "Settle (Live at
+/// Brixton Academy)" does for "Settle" and "Live Forever (Live)" for "Live
+/// Forever", and the track's album is no [concert's](names::names_a_concert).
+/// A live take can be as long as the song, and has its title.
+fn adds_live(wanted: &Wanted, name: &str) -> bool {
+    let ours = names::live_count(&wanted.title) + names::live_count(&wanted.artist);
+    names::live_count(name) > ours && !wanted.album.as_deref().is_some_and(names::names_a_concert)
 }
 
 /// Whether `name` is of another take of the song than the track: one it
@@ -803,6 +815,18 @@ impl Fetcher {
             .await?
             .remove(&track.id)
             .map(|(_, title)| title);
+        // A song on no album of the catalog's, as the radio plays, still
+        // has the album it comes from, as MusicBrainz says: a concert's
+        // songs are live.
+        let album = match album {
+            Some(album) => Some(album),
+            None => {
+                sqlx::query_scalar("SELECT title FROM track_release_group WHERE track_id = ?")
+                    .bind(track.id)
+                    .fetch_optional(&self.db)
+                    .await?
+            }
+        };
         Ok(Wanted {
             artist: track
                 .artists
@@ -1182,6 +1206,119 @@ mod tests {
             chosen(&on_instrumentals, &candidates[..1]).as_deref(),
             Some("song")
         );
+    }
+
+    #[test]
+    fn a_live_take_found_first_is_not_taken_for_the_studio_song() {
+        // YouTube Music's search had the concert first, as long as the
+        // catalog says the song is, and the album's own song seven seconds
+        // shorter.
+        let settle = Wanted {
+            title: "Settle".to_owned(),
+            artist: "Two Door Cinema Club".to_owned(),
+            duration_ms: Some(239_007),
+            album: Some("Beacon".to_owned()),
+        };
+        let song = |id: &str, title: &str, seconds: i64| Candidate {
+            detail: Some("Two Door Cinema Club".to_owned()),
+            ..candidate(id, title, Some(seconds))
+        };
+        let candidates = [
+            song(
+                "live",
+                "Settle (Live at Brixton Academy, London, 2012)",
+                239,
+            ),
+            song("song", "Settle", 232),
+        ];
+        assert_eq!(chosen(&settle, &candidates).as_deref(), Some("song"));
+        assert!(!fits_well(&settle, &candidates[0]));
+        // Nor when the song itself is missing, however the upload says so.
+        for title in [
+            "Settle (Live at Brixton Academy, London, 2012)",
+            "Settle - Live",
+            "Settle [LIVE]",
+            "Settle (BBC Live Session)",
+        ] {
+            assert_eq!(
+                chosen(&settle, &[song("live", title, 239)]),
+                None,
+                "{title}"
+            );
+        }
+        // Nor on a song on no album.
+        let alone = Wanted {
+            album: None,
+            ..settle.clone()
+        };
+        assert_eq!(chosen(&alone, &candidates).as_deref(), Some("song"));
+    }
+
+    #[test]
+    fn a_song_of_a_concert_takes_its_live_take() {
+        let settle = Wanted {
+            title: "Settle".to_owned(),
+            artist: "Two Door Cinema Club".to_owned(),
+            duration_ms: Some(276_000),
+            album: Some("Live at Brixton Academy".to_owned()),
+        };
+        let candidates = [
+            candidate("song", "Settle", Some(232)),
+            candidate("live", "Settle (Live at Brixton Academy)", Some(276)),
+        ];
+        assert_eq!(chosen(&settle, &candidates).as_deref(), Some("live"));
+        // A concert named for its date is one too.
+        let dated = Wanted {
+            album: Some("2012-12-14: Brixton Academy, London".to_owned()),
+            ..settle.clone()
+        };
+        assert_eq!(chosen(&dated, &candidates).as_deref(), Some("live"));
+        // And a song whose own title says so, on any album.
+        let titled = Wanted {
+            title: "Settle (Live)".to_owned(),
+            album: Some("Beacon".to_owned()),
+            ..settle
+        };
+        assert_eq!(chosen(&titled, &candidates).as_deref(), Some("live"));
+    }
+
+    #[test]
+    fn a_song_named_live_is_still_told_from_its_live_take() {
+        let live_forever = Wanted {
+            title: "Live Forever".to_owned(),
+            artist: "Oasis".to_owned(),
+            duration_ms: Some(276_000),
+            album: Some("Definitely Maybe".to_owned()),
+        };
+        let candidates = [
+            candidate("live", "Live Forever (Live at Knebworth)", Some(276)),
+            candidate("song", "Live Forever", Some(276)),
+        ];
+        assert_eq!(chosen(&live_forever, &candidates).as_deref(), Some("song"));
+        assert!(fits_well(
+            &live_forever,
+            &candidate("video", "Oasis - Live Forever (Official Video)", Some(277))
+        ));
+
+        // Nor is the band Live's name a take.
+        let lightning = Wanted {
+            title: "Lightning Crashes".to_owned(),
+            artist: "Live".to_owned(),
+            duration_ms: Some(325_000),
+            album: Some("Throwing Copper".to_owned()),
+        };
+        let video = |title: &str| Candidate {
+            detail: Some("Live".to_owned()),
+            ..candidate("video", title, Some(325))
+        };
+        assert!(video_fits(
+            &lightning,
+            &video("Live - Lightning Crashes (Official Music Video)")
+        ));
+        assert!(!fits_well(
+            &lightning,
+            &video("Live - Lightning Crashes (Live at Woodstock 1999)")
+        ));
     }
 
     #[test]

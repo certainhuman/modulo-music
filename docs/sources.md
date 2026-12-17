@@ -36,6 +36,21 @@ source. For other tracks, the server searches in this order.
    130 kbps. [Save library downloads in the music folder](server.md#saving-into-the-music-folder).
    Cache temporary streams under `audio/youtube/` in the data directory.
 
+When no song is that close in step 1, take the artist's own song with
+every title word within 10% of the duration, nearest first: a MusicBrainz
+length can be one release's, seconds off.
+
+No step accepts another take of the song than the track's, however well
+it fits: an instrumental, a cappella or karaoke upload, or a live
+recording, which can be as long as the song and carry its title. A live
+recording's name says "live" more often than the track's title and
+artist do, so "Song (Live at Brixton)" is not "Song" and "Live Forever
+(Live)" is not "Live Forever". Live takes are allowed on an album whose
+name marks a concert ("Live", "Unplugged", "Concert") or is a date, as
+concert recordings are named. A track on no catalog album, as radio adds
+them, goes by the album MusicBrainz lists it from, in every source's
+search.
+
 Pending requests survive restarts. A failed track records an error.
 Request the album again to retry. You can't manually select a different
 YouTube match. To specify a recording, try its page URL.
@@ -118,9 +133,12 @@ separately according to provider limits. Files from one peer or one
 torrent share a slot.
 
 Automatic selection compares lossless status, resolution, bitrate and
-available durations. The server checks the downloaded file itself and
-tries up to three offers if the quality or length fails validation.
-If no better copy qualifies, playback continues with the existing file.
+available durations, and skips offers named as another take, as
+[fetching](#fetching-audio) does. Soulseek checks the file's folder too,
+and Prowlarr the release's name. The server checks the downloaded file
+itself and tries up to three offers if the quality or length fails
+validation. If no better copy qualifies, playback continues with the
+existing file.
 
 **Copies → Use** selects an offer after processing finishes. This bypasses
 both quality and duration checks. A successful replacement can delete

@@ -612,16 +612,7 @@ class VolumeControl extends ConsumerWidget {
           }),
           onPressed: change.toggleMute,
         ),
-        if (slider case final width?)
-          SizedBox(
-            width: width,
-            // In the full player, which is a page over the app, the slider
-            // has an overlay of its own, as the seek bar's does: see
-            // [SliderOverlay].
-            child: PlayerStage.maybeOf(context) == null
-                ? level
-                : SliderOverlay(child: level),
-          ),
+        if (slider case final width?) SizedBox(width: width, child: level),
       ],
     );
   }

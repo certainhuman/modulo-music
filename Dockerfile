@@ -12,7 +12,7 @@ ARG YTDLP_RELEASE_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download
 # "on" adds Deno, the JavaScript runtime yt-dlp recommends for YouTube.
 ARG DENO=off
 # The Flutter release the web app is built with: the app's own.
-ARG FLUTTER_VERSION=3.50.0
+ARG FLUTTER_VERSION=3.50.3
 
 # --- The server ---------------------------------------------------------------
 

@@ -129,13 +129,11 @@ void main() {
     expect(binding.tree.violations, isEmpty);
   });
 
-  // If one of these two fails, Flutter has fixed its side (see
-  // flutter/flutter#182444 and #193588), and the overlay that SeekBar wraps
-  // its slider in can go.
-  group('Flutter still sends an update the desktop engines refuse', () {
-    testWidgets('when a slider beside other content is switched on', (
-      tester,
-    ) async {
+  // Before Flutter 3.50.3 both of these made the framework send an update
+  // the desktop engines refused (flutter/flutter#182444 and #193588), and
+  // the app gave each slider an overlay of its own.
+  group('a slider keeps the tree whole', () {
+    testWidgets('when it is switched on beside other content', (tester) async {
       Widget app({required bool enabled}) => MaterialApp(
         home: Scaffold(
           body: Row(
@@ -153,14 +151,10 @@ void main() {
 
       await tester.pumpWidget(app(enabled: true));
 
-      expect(
-        binding.tree.violations.single,
-        contains('left pending by the update'),
-      );
-      binding.tree.violations.clear();
+      expect(binding.tree.violations, isEmpty);
     });
 
-    testWidgets('when a sheet with a slider in it opens', (tester) async {
+    testWidgets('when the sheet it is in opens', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -178,13 +172,14 @@ void main() {
       );
 
       await tester.tap(find.text('Open'));
+      // Frame by frame: it went wrong while the sheet was on its way.
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       await tester.pumpAndSettle();
 
-      expect(
-        binding.tree.violations.single,
-        contains('will not be in the tree'),
-      );
-      binding.tree.violations.clear();
+      expect(find.byType(Slider), findsOneWidget);
+      expect(binding.tree.violations, isEmpty);
     });
   });
 

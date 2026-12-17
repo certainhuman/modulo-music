@@ -161,11 +161,11 @@ class _SeekBarState extends ConsumerState<SeekBar> {
   /// is built when what it is drawn from has changed.
   ///
   /// It is an entry of the window's own overlay, with nothing in it for
-  /// assistive technology, rather than an [OverlayPortal], whose child a
-  /// desktop engine refuses to have ordered under the slider (see
-  /// test/semantics_updates_test.dart). Being higher in the tree than the
-  /// bar, it is built before the bar is, so it reads the bar's state as it
-  /// is when drawn.
+  /// assistive technology, rather than an [OverlayPortal], whose child the
+  /// desktop engines refused to have ordered under the slider before
+  /// Flutter 3.50.3 (flutter/flutter#182444). Being higher in the tree
+  /// than the bar, it is built before the bar is, so it reads the bar's
+  /// state as it is when drawn.
   void _showPreview() {
     if (!mounted) return;
     final entry = _preview;
@@ -308,14 +308,12 @@ class _SeekBarState extends ConsumerState<SeekBar> {
             onPointerMove: _point,
             child: MouseRegion(
               onExit: (_) => _leave(),
-              child: SliderOverlay(
-                // A slider is as high as what it is given, and otherwise as
-                // high as it looks.
-                child: SizedBox(
-                  key: _slider,
-                  height: widget.forThumb ? kMinInteractiveDimension : null,
-                  child: slider,
-                ),
+              // A slider is as high as what it is given, and otherwise as
+              // high as it looks.
+              child: SizedBox(
+                key: _slider,
+                height: widget.forThumb ? kMinInteractiveDimension : null,
+                child: slider,
               ),
             ),
           ),
@@ -430,35 +428,4 @@ class _Preview extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Keeps a slider's value bubble, and what assistive technology is told
-/// about it, next to the slider.
-///
-/// A [Slider] always has an overlay for its value bubble, shown or not.
-/// Normally that goes in the app's overlay, as a full-screen semantics node
-/// which the framework then attaches to whichever node the slider is part
-/// of. The two can get out of step: when that node is replaced as the first
-/// track starts, or when a sheet holding the slider is still sliding in. The
-/// framework then sends a semantics update that the Windows, macOS and Linux
-/// engines refuse, and they refuse every update after it too, with a line in
-/// the terminal each time ("Failed to update ui::AXTree"). See
-/// flutter/flutter#182444 and #193588.
-///
-/// Here the slider gets an overlay of its own, exactly its size, and a
-/// semantics node of its own. Both come and go together, so there is nothing
-/// to get out of step. This can go once Flutter fixes the above; the tests
-/// in test/semantics_updates_test.dart say when.
-class SliderOverlay extends StatelessWidget {
-  const SliderOverlay({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Overlay.wrap(
-    // The slider's hover and focus rings reach its edges.
-    clipBehavior: Clip.none,
-    alwaysSizeToContent: true,
-    child: Semantics(container: true, child: child),
-  );
 }

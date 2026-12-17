@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
-import 'package:modulo/shell/seek_bar.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 
 /// The volume of the device the app controls, or of this one while it is
@@ -45,15 +44,10 @@ class _DeviceVolumeState extends ConsumerState<DeviceVolume> {
         Expanded(
           child: Semantics(
             label: 'Volume',
-            // In something that moves into place, as the seek bar can
-            // be: the player coming up, or the devices fading in.
-            child: SliderOverlay(
-              child: Slider(
-                value: volume,
-                semanticFormatterCallback: (value) =>
-                    '${(value * 100).round()}%',
-                onChanged: ref.read(volumeProvider.notifier).set,
-              ),
+            child: Slider(
+              value: volume,
+              semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+              onChanged: ref.read(volumeProvider.notifier).set,
             ),
           ),
         ),

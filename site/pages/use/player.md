@@ -2,6 +2,8 @@
 
 On desktop, use the player bar at the bottom of the window. You can
 open **Lyrics**, **Up next** and [Devices](devices.md) beside the page.
+Drag the edge between the page and these panels to make them wider or
+narrower, and double-click it to reset.
 On a phone, tap the mini player above the tabs or drag it up. Swipe
 sideways to change songs and drag down to collapse the player.
 

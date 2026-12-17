@@ -16,10 +16,37 @@ import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/modulo_theme.dart';
 import 'package:modulo/theme/tokens.dart';
 
-/// Where the panels at the desktop's right have room.
+/// Where the panels at the desktop's right have room, and how wide they are.
 abstract final class DesktopPanels {
   /// The window width from which they open; below, the page has the room.
   static const from = 1100.0;
+
+  /// How wide they are until their edge is dragged, and again once it is
+  /// double-clicked.
+  static const standardWidth = 340.0;
+
+  /// As narrow as their headings and rows still fit.
+  static const narrowest = 280.0;
+  static const widest = 560.0;
+
+  /// The least the page beside them keeps as they widen: a phone's width,
+  /// which every page fits. In a window too narrow for that they are still
+  /// [narrowest].
+  static const pageLeast = 400.0;
+
+  /// How much one press of an arrow key on their edge widens or narrows
+  /// them.
+  static const step = 16.0;
+
+  /// How wide they are with [chosen] wanted, where [room] is what they and
+  /// the page beside them share: as wide as leaves the page [pageLeast], at
+  /// most.
+  static double widthIn(double chosen, {required double room}) =>
+      chosen.clamp(narrowest, mostIn(room));
+
+  /// The widest they go where [room] is what they and the page share.
+  static double mostIn(double room) =>
+      (room - pageLeast).clamp(narrowest, widest);
 }
 
 /// What can be open at the desktop's right, in the order they stack there
@@ -140,6 +167,39 @@ class LyricsShareNotifier extends Notifier<double> {
 final lyricsShareProvider = NotifierProvider<LyricsShareNotifier, double>(
   LyricsShareNotifier.new,
 );
+
+/// How wide the panels at the right are wanted, as their edge was last left
+/// on this device. A window too narrow for it has them narrower, for the
+/// page: see [DesktopPanels.widthIn].
+class SidePanelsWidthNotifier extends Notifier<double> {
+  static const _key = 'right_panels_width';
+
+  @override
+  double build() =>
+      (ref.read(sharedPreferencesProvider).getDouble(_key) ??
+              DesktopPanels.standardWidth)
+          .clamp(DesktopPanels.narrowest, DesktopPanels.widest);
+
+  /// Makes them [width] wide, kept for next time only once [keep]: as their
+  /// edge is let go, not with each move of it.
+  void set(double width, {bool keep = true}) {
+    state = width.clamp(DesktopPanels.narrowest, DesktopPanels.widest);
+    if (keep) {
+      unawaited(ref.read(sharedPreferencesProvider).setDouble(_key, state));
+    }
+  }
+
+  /// Back to [DesktopPanels.standardWidth], and to whatever that is later.
+  void reset() {
+    state = DesktopPanels.standardWidth;
+    unawaited(ref.read(sharedPreferencesProvider).remove(_key));
+  }
+}
+
+final sidePanelsWidthProvider =
+    NotifierProvider<SidePanelsWidthNotifier, double>(
+      SidePanelsWidthNotifier.new,
+    );
 
 /// Between two panels in the stack.
 const _gap = Space.sm;

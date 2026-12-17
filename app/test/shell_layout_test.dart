@@ -5,6 +5,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +20,7 @@ import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/queue_view.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/social/party_list.dart';
 import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/widgets/bits.dart';
@@ -1191,6 +1194,335 @@ void main() {
       expect(stackHeights([RightPanel.devices], 984, share: 0.5), {
         RightPanel.devices: 984,
       });
+    });
+  });
+
+  group('the panels at the right are as wide as their edge is left', () {
+    /// Their edge, in the gap before them.
+    final edge = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && widget.properties.label == 'Panel width',
+    );
+    final panels = find.byType(SidePanels);
+    final page = find.byType(CurrentPage);
+
+    double width(WidgetTester tester) => tester.getSize(panels).width;
+
+    /// How lit their edge is.
+    double lit(WidgetTester tester) => tester
+        .widget<AnimatedOpacity>(
+          find.descendant(of: edge, matching: find.byType(AnimatedOpacity)),
+        )
+        .opacity;
+
+    /// Starts the app with Lyrics and Up next open at the right, as [wide]
+    /// as left, or, with all, every panel.
+    Future<TestApp> open(
+      WidgetTester tester, {
+      Size size = desktop,
+      double? wide,
+      bool all = false,
+      bool sidebarFolded = true,
+      WindowState? window,
+    }) => pumpApp(
+      tester,
+      size,
+      sidebarFolded: sidebarFolded,
+      window: window,
+      prepare: (app) async {
+        await app.preferences.setStringList('right_panels', [
+          for (final panel in RightPanel.values)
+            if (all || panel.index < 2) panel.name,
+        ]);
+        if (wide != null) {
+          await app.preferences.setDouble('right_panels_width', wide);
+        }
+      },
+    );
+
+    test('they leave the page its least, and are never narrower than '
+        'their narrowest', () {
+      expect(DesktopPanels.widthIn(500, room: 2000), 500);
+      expect(DesktopPanels.widthIn(800, room: 2000), DesktopPanels.widest);
+      expect(DesktopPanels.widthIn(500, room: 800), 800 - 400);
+      expect(DesktopPanels.widthIn(500, room: 500), DesktopPanels.narrowest);
+      expect(DesktopPanels.widthIn(100, room: 2000), DesktopPanels.narrowest);
+    });
+
+    testWidgets('pointed at, their edge lights and shows it resizes; dragged, '
+        'it stays under the pointer, the page follows, and the width is '
+        'kept once let go', (tester) async {
+      final app = await open(tester);
+      final pageWas = tester.getSize(page).width;
+      expect(width(tester), DesktopPanels.standardWidth);
+      expect(lit(tester), 0);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(640, 400));
+      addTearDown(mouse.removePointer);
+      var pointer = tester.getCenter(edge);
+      await mouse.moveTo(pointer);
+      await tester.pumpAndSettle();
+      expect(
+        // A mouse in a test is device 1.
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.resizeColumn,
+      );
+      expect(lit(tester), 1);
+
+      // Where the pointer is from their edge, which holds there.
+      final grabbed = tester.getRect(panels).left - pointer.dx;
+      await mouse.down(pointer);
+      for (var step = 0; step < 10; step++) {
+        pointer += const Offset(-12, 0);
+        await mouse.moveTo(pointer);
+        await tester.pump();
+        expect(tester.getRect(panels).left - pointer.dx, grabbed);
+      }
+      expect(width(tester), DesktopPanels.standardWidth + 120);
+      expect(tester.getSize(page).width, pageWas - 120);
+      // Nothing is kept until it is let go.
+      expect(app.preferences.getDouble('right_panels_width'), isNull);
+      for (var step = 0; step < 5; step++) {
+        pointer += const Offset(12, 0);
+        await mouse.moveTo(pointer);
+        await tester.pump();
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.standardWidth + 60);
+      expect(tester.getSize(page).width, pageWas - 60);
+      expect(
+        app.preferences.getDouble('right_panels_width'),
+        DesktopPanels.standardWidth + 60,
+      );
+
+      // Pointed elsewhere, it goes out.
+      await mouse.moveTo(const Offset(640, 400));
+      await tester.pumpAndSettle();
+      expect(lit(tester), 0);
+    });
+
+    testWidgets('they stop at their narrowest and widest, and follow the '
+        'pointer again only once it is back where it grabbed', (tester) async {
+      await open(tester);
+      final start = tester.getCenter(edge);
+      final gesture = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      addTearDown(gesture.removePointer);
+      Future<void> to(double dx) async {
+        await gesture.moveTo(start + Offset(dx, 0));
+        await tester.pump();
+      }
+
+      await to(300);
+      expect(width(tester), DesktopPanels.narrowest);
+      await to(80);
+      expect(width(tester), DesktopPanels.narrowest);
+      await to(40);
+      expect(width(tester), DesktopPanels.standardWidth - 40);
+      await to(-400);
+      expect(width(tester), DesktopPanels.widest);
+      await to(-250);
+      expect(width(tester), DesktopPanels.widest);
+      await to(-200);
+      expect(width(tester), DesktopPanels.standardWidth + 200);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('in a narrow window they give way to the page down to their '
+        'narrowest, and are as wide again in a wider one', (tester) async {
+      final app = await open(
+        tester,
+        size: const Size(DesktopPanels.from, 800),
+        sidebarFolded: false,
+        wide: DesktopPanels.widest,
+      );
+      // The sidebar, and the gaps either side of the page and at the
+      // window's edges.
+      const sides = SidebarLayout.defaultWidth + 4 * Space.sm;
+      expect(tester.getSize(page).width, DesktopPanels.pageLeast);
+      expect(
+        width(tester),
+        DesktopPanels.from - sides - DesktopPanels.pageLeast,
+      );
+      // Their edge drags no wider.
+      final gesture = await tester.startGesture(
+        tester.getCenter(edge),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveBy(const Offset(-100, 0));
+      await tester.pump();
+      expect(tester.getSize(page).width, DesktopPanels.pageLeast);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      await gesture.removePointer();
+
+      resize(tester, const Size(1600, 800));
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.widest);
+      expect(app.preferences.getDouble('right_panels_width'), 560);
+
+      // With the sidebar at its widest too, they are at their narrowest
+      // and the page has what is left.
+      resize(tester, const Size(DesktopPanels.from, 800));
+      ProviderScope.containerOf(tester.element(find.byType(Sidebar)))
+          .read(sidebarLayoutProvider.notifier)
+          .drag(SidebarLayout.widest);
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.narrowest);
+      expect(
+        tester.getSize(page).width,
+        DesktopPanels.from -
+            SidebarLayout.widest -
+            4 * Space.sm -
+            DesktopPanels.narrowest,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('their width is kept when the app starts again', (
+      tester,
+    ) async {
+      final app = await open(tester);
+      await tester.dragFrom(
+        tester.getCenter(edge),
+        const Offset(-100, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final kept = app.preferences.getDouble('right_panels_width');
+      expect(kept, DesktopPanels.standardWidth + 100);
+
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, wide: kept);
+      expect(width(tester), DesktopPanels.standardWidth + 100);
+    });
+
+    testWidgets('double-clicked, their edge makes them as wide as at first; '
+        'neither that nor a drag of it does anything to the window', (
+      tester,
+    ) async {
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(WindowChrome.channel, (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(WindowChrome.channel, null),
+      );
+      final app = await open(tester, wide: 480, window: const WindowState());
+      expect(width(tester), 480);
+
+      final at = tester.getCenter(edge);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.standardWidth);
+      expect(app.preferences.getDouble('right_panels_width'), isNull);
+
+      await tester.dragFrom(
+        tester.getCenter(edge),
+        const Offset(-60, 20),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.standardWidth + 60);
+      expect(calls, isNot(contains('toggleMaximize')));
+      expect(calls, isNot(contains('startDrag')));
+    });
+
+    testWidgets('focused, their edge widens them with Left and narrows them '
+        'with Right, as a screen reader can, as a slider', (tester) async {
+      final app = await open(tester);
+      SemanticsNode node() =>
+          find.semantics.byLabel('Panel width').evaluate().single;
+      expect(node().value, '340');
+      expect(node().increasedValue, '356');
+      expect(node().decreasedValue, '324');
+      expect(node().flagsCollection.isSlider, isTrue);
+      expect(
+        node().getSemanticsData().hasAction(SemanticsAction.focus),
+        isTrue,
+      );
+
+      Focus.of(
+        tester.element(
+          find.descendant(of: edge, matching: find.byType(GestureDetector)),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.standardWidth + 32);
+      expect(
+        app.preferences.getDouble('right_panels_width'),
+        DesktopPanels.standardWidth + 32,
+      );
+      // Lit while focused from the keyboard.
+      expect(lit(tester), 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.standardWidth + 16);
+
+      // No narrower than their narrowest.
+      for (var press = 0; press < 10; press++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      }
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.narrowest);
+      expect(
+        node().getSemanticsData().hasAction(SemanticsAction.decrease),
+        isFalse,
+      );
+
+      node().owner!.performAction(node().id, SemanticsAction.increase);
+      await tester.pumpAndSettle();
+      expect(width(tester), DesktopPanels.narrowest + 16);
+    });
+
+    for (final wide in [DesktopPanels.narrowest, DesktopPanels.widest]) {
+      testWidgets('nothing in any of them overflows at ${wide.round()} wide, '
+          'with text at 1.3 times and the window\'s buttons over them', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(
+          tester,
+          size: const Size(1440, 900),
+          wide: wide,
+          all: true,
+          window: const WindowState(),
+        );
+        await _play(tester);
+        expect(width(tester), wide);
+        expect(find.byType(DevicesList), findsOneWidget);
+        expect(find.byType(PartyList), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('on a phone 360 wide, with text at 1.3 times, there are '
+        'neither they nor their edge, whatever width was left', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await open(
+        tester,
+        size: const Size(360, 800),
+        wide: DesktopPanels.widest,
+        all: true,
+      );
+      await _play(tester);
+      expect(panels, findsNothing);
+      expect(edge, findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 

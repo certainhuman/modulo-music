@@ -87,8 +87,12 @@ Text entry takes precedence over playback shortcuts.
 ### Desktop player
 
 Open Lyrics, Up next, Listen party or Devices from the player bar.
-Panels stack beside the page. Drag the divider between Lyrics and Up next
-to resize them. Modulo remembers open panels and their proportions.
+Panels stack beside the page. Drag their left edge to resize them
+between 280 and 560 pixels, or focus it and press Left or Right.
+Double-click it to return to 340. In a narrow window they narrow to leave
+the page 400 pixels, down to 280. Drag the divider between Lyrics and Up
+next to resize them. Modulo remembers open panels, their width and their
+proportions.
 Hover over the seek bar to preview the time and matching timed lyric.
 Click or drag to seek.
 

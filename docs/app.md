@@ -181,7 +181,9 @@ its download from this device and offers Undo. [Refresh](catalog.md#refreshing-a
 updates the album's details and artwork.
 
 An artist page shows credits, popular songs, personal play counts and
-releases grouped by type. A check mark identifies saved releases.
+releases grouped by type. A check mark identifies saved releases. A
+Wikimedia photo's credit keeps one line under the header while the photo
+loads; hover or long-press a credit cut short to read it whole.
 When MusicBrainz lacks a discography, an artist with YouTube Music tracks
 can use that service's page. Local-only and offline views use library albums.
 

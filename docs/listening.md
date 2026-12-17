@@ -39,10 +39,12 @@ time from imported history. These summaries are private to your account.
 
 Album and artist pages show play totals. Their line keeps its place while
 they load, empty for something never played, so the header never moves.
-An artist's **Your most played** appears after five distinct songs. Sort
-library songs by **Most played** to compare counts. Only Modulo plays
-influence server popularity, recommendations, radio and retention.
-Imported plays count in personal statistics.
+From 900 pixels wide, an album's **Plays** column keeps its width the same
+way, headed once a song has a count. An artist's **Your most played**
+appears after five distinct songs. Sort library songs by **Most played**
+to compare counts. Only Modulo plays influence server popularity,
+recommendations, radio and retention. Imported plays count in personal
+statistics.
 
 ### Annual reviews
 

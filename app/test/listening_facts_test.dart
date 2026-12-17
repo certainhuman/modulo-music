@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
@@ -158,6 +159,30 @@ Future<(_Layout, _Layout)> _whileHeardComes(
   return (before, _header(tester, title));
 }
 
+/// How the row of [title] is laid out: how wide its title may be, and
+/// where its [length] ends.
+typedef _RowLayout = ({double titleRoom, Offset lengthEnd});
+
+_RowLayout _rowLayout(WidgetTester tester, String title, String length) => (
+  titleRoom: tester
+      .renderObject<RenderParagraph>(_inRow(title, find.text(title)))
+      .constraints
+      .maxWidth,
+  lengthEnd: tester.getTopRight(_inRow(title, find.text(length))),
+);
+
+/// The line under an artist's header that names whom the license of their
+/// photo asks to be: where it stands and how high it is.
+({double top, double height}) _creditLine(WidgetTester tester) {
+  final line = find
+      .descendant(
+        of: find.byType(CollectionHeader),
+        matching: find.byType(HeldLine),
+      )
+      .last;
+  return (top: tester.getTopLeft(line).dy, height: tester.getSize(line).height);
+}
+
 void main() {
   group('an album', () {
     testWidgets('says how often it was played and when last, and each song '
@@ -216,17 +241,23 @@ void main() {
       expect(figures, containsAll(['Videotape', '', '4:40']));
     });
 
-    testWidgets('never played says nothing of it, and has no such column', (
-      tester,
-    ) async {
+    testWidgets('never played says nothing of it, and keeps its column of '
+        'counts empty and unheaded', (tester) async {
       final server = _unplayed();
       await pumpApp(tester, desktop, server: server, now: _now);
       await _openInRainbows(tester);
 
       expect(find.textContaining('plays'), findsNothing);
       expect(find.textContaining('last played'), findsNothing);
-      expect(find.text('Plays'), findsNothing);
       expect(find.text('Weird Fishes / Arpeggi'), findsOneWidget);
+      // The column's room, as for one played, so nothing moves if it is:
+      // its heading unseen, and nothing in the rows.
+      final heading = find.ancestor(
+        of: find.text('Plays'),
+        matching: find.byType(AnimatedOpacity),
+      );
+      expect(tester.widget<AnimatedOpacity>(heading.first).opacity, 0);
+      expect(tester.widget<TrackRow>(_row('Weird Fishes / Arpeggi')).plays, '');
       // Asked all the same: that is how it is known.
       expect(_heardAsked(server), [
         '/api/v1/catalog/albums/$inRainbowsAlbumId/heard',
@@ -284,6 +315,10 @@ void main() {
       expect(find.byType(HeaderHeardLine), findsNothing);
       expect(find.text('Plays'), findsNothing);
       expect(find.text('92'), findsNothing);
+      expect(
+        tester.widget<TrackRow>(_row('Weird Fishes / Arpeggi')).plays,
+        isNull,
+      );
       expect(_heardAsked(server), isEmpty);
 
       // Nor of the song, where it plays.
@@ -729,6 +764,73 @@ void main() {
         expect(find.text('318 plays · last played yesterday'), findsOneWidget);
         expect(before.lineHeight, greaterThan(0));
         expect(after, before);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets("of an album keeps its rows' shape when how often each "
+          'was played comes', (tester) async {
+        final server = _played();
+        await pumpApp(tester, size, server: server, now: _now);
+        final held = server.holdHeard = Completer<void>();
+        await _openInRainbows(tester);
+        final before = _rowLayout(tester, '15 Step', '3:58');
+        expect(find.text('29'), findsNothing);
+        held.complete();
+        await tester.pumpAndSettle();
+
+        expect(_rowLayout(tester, '15 Step', '3:58'), before);
+        // Counted in a column of their own where there is room for one.
+        expect(
+          _inRow('15 Step', find.text('29')),
+          size == desktop ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets("of an artist keeps the room of their photo's credit "
+          'until it comes', (tester) async {
+        const credit = 'Photo: Raph_PH, CC BY 4.0, via Wikimedia Commons';
+        final server = _played()
+          ..pictures['artist:$radioheadMusicbrainzId'] = coverPng
+          ..pictureCredits['artist:$radioheadMusicbrainzId'] = credit;
+        await pumpApp(tester, size, server: server, now: _now);
+        await _openInRainbows(tester);
+        final held = server.holdPictures = Completer<void>();
+        await tester.tapOnText(find.textRange.ofSubstring('Radiohead').first);
+        await tester.pumpAndSettle();
+        expect(find.text(credit), findsNothing);
+        final before = (_header(tester, 'Radiohead'), _creditLine(tester));
+        held.complete();
+        await tester.pumpAndSettle();
+
+        expect(find.text(credit), findsOneWidget);
+        expect(before.$2.height, greaterThan(0));
+        expect((_header(tester, 'Radiohead'), _creditLine(tester)), before);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets("of an artist shows their photo's credit whole when it is "
+          'cut short and pointed at', (tester) async {
+        const credit =
+            'Photo: Raph_PH from London, United Kingdom, CC BY 2.0, via '
+            'Wikimedia Commons, the free media repository of everyone';
+        final server = _played()
+          ..pictures['artist:$radioheadMusicbrainzId'] = coverPng
+          ..pictureCredits['artist:$radioheadMusicbrainzId'] = credit;
+        await pumpApp(tester, size, server: server, now: _now);
+        await _openRadiohead(tester);
+
+        expect(find.text(credit), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is Tooltip && widget.message == credit,
+          ),
+          findsOneWidget,
+        );
+        await _pointAt(tester, find.text(credit));
+        await tester.pump(const Duration(seconds: 1));
+        // The line, and over it the whole of it.
+        expect(find.text(credit), findsNWidgets(2));
         expect(tester.takeException(), isNull);
       });
 

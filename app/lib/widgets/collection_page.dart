@@ -432,6 +432,68 @@ class CollectionHeader extends StatelessWidget {
   }
 }
 
+/// A line of a [CollectionHeader]'s footnote whose [words] come after the
+/// page does: how often it was played, whom its photo's license asks to be
+/// named. Its room is there from the first frame, one line as high as its
+/// words will be, so nothing in the header moves when they come; it stays
+/// empty where they never do, rather than closing up then. Words too long
+/// for it end in an ellipsis, and are shown whole when pointed at.
+class HeldLine extends StatelessWidget {
+  const HeldLine(this.words, {super.key, required this.style});
+
+  /// `null` until they come, and where there are none.
+  final String? words;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = this.words;
+    final line = Text(
+      words ?? '',
+      style: style,
+      // As high empty as with its words, whatever their glyphs.
+      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return AnimatedOpacity(
+      opacity: words == null ? 0 : 1,
+      duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+      curve: Motion.enter,
+      // The words are there to be read as soon as they are there.
+      alwaysIncludeSemantics: true,
+      child: words == null
+          ? line
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final painter = TextPainter(
+                  text: TextSpan(
+                    text: words,
+                    style: DefaultTextStyle.of(context).style.merge(style),
+                  ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: 1,
+                )..layout(maxWidth: constraints.maxWidth);
+                final cut = painter.didExceedMaxLines;
+                painter.dispose();
+                if (!cut) return line;
+                // Its own node, so the tooltip's portal has one to hang
+                // from; the line says the words already.
+                return Semantics(
+                  container: true,
+                  child: Tooltip(
+                    message: words,
+                    excludeFromSemantics: true,
+                    child: line,
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
 /// The shadow under a header's picture, so it stands off its color.
 const _lifted = [
   BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 8)),

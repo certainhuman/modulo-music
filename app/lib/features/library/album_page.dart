@@ -95,7 +95,9 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
 
   Widget _page(String albumId, AsyncValue<AlbumDetail> album) {
     final playable = ref.watch(playableNowProvider);
-    // Whether its rows say how often each was played: once any has been.
+    // Whether "Plays" heads the column of how often each was played: once
+    // any has been. The column itself is there from the start wherever the
+    // server says, so the rows keep their shape when the counts come.
     final played = ref.watch(
       albumHeardProvider(albumId)
           .select((heard) => (heard.value?.plays ?? 0) > 0),
@@ -147,13 +149,17 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 ),
               ),
             if (album.tracks.isNotEmpty)
-              SliverToBoxAdapter(child: TrackListHeader(plays: played)),
+              SliverToBoxAdapter(
+                child: TrackListHeader(
+                  plays: ref.watch(listeningAvailableProvider),
+                  playsNamed: played,
+                ),
+              ),
             SliverList.list(
               children: rowsByDisc(
                 album.tracks,
                 (entry) => entry.disc,
-                (_, entry) =>
-                    _TrackTile(album: album, entry: entry, plays: played),
+                (_, entry) => _TrackTile(album: album, entry: entry),
               ),
             ),
             SliverToBoxAdapter(
@@ -463,17 +469,10 @@ class _FetchStatus extends ConsumerWidget {
 }
 
 class _TrackTile extends ConsumerWidget {
-  const _TrackTile({
-    required this.album,
-    required this.entry,
-    this.plays = false,
-  });
+  const _TrackTile({required this.album, required this.entry});
 
   final AlbumDetail album;
   final AlbumTrack entry;
-
-  /// Whether the row says how often the song was played.
-  final bool plays;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -518,7 +517,9 @@ class _TrackTile extends ConsumerWidget {
     );
     final duration = track.duration;
     final facts = ref.watch(listeningAvailableProvider);
-    final count = plays
+    // How often it was played, in a column of its own wherever the server
+    // says: there, empty, while that is on its way, and for one never played.
+    final count = facts
         ? ref.watch(
             albumHeardProvider(album.album.id)
                 .select((heard) => heard.value?.tracks[track.id]),
@@ -590,7 +591,7 @@ class _TrackTile extends ConsumerWidget {
       duration: duration == null ? null : formatDuration(duration),
       favorite: FavoriteButton(track: listed),
       // Nothing for a song never played.
-      plays: plays ? (count == null ? '' : counted(count)) : null,
+      plays: facts ? (count == null ? '' : counted(count)) : null,
       // On a phone its menu is headed with its cover and how often it was
       // played, where the server says.
       menuArt: facts ? ArtSource.album(album.album.id) : null,

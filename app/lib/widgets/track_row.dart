@@ -7,6 +7,7 @@ import 'package:modulo/devices/song_pick.dart';
 import 'package:modulo/art/art.dart';
 import 'package:modulo/theme/breakpoints.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 import 'package:modulo/theme/typography.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
@@ -734,6 +735,7 @@ class TrackListHeader extends StatelessWidget {
     this.album = false,
     this.handles = false,
     this.plays = false,
+    this.playsNamed = true,
   });
 
   /// Whether the rows under it have an album column and covers, rather
@@ -743,6 +745,11 @@ class TrackListHeader extends StatelessWidget {
   /// Whether the rows under it say how often each was played, in a column
   /// of its own from [TrackRow.columnsFrom].
   final bool plays;
+
+  /// Whether "Plays" heads that column: not while the counts are on their
+  /// way, nor where none was played. Its room is there all the same, so
+  /// nothing moves when it comes.
+  final bool playsNamed;
 
   /// Whether the rows under it have drag handles at their ends.
   final bool handles;
@@ -764,6 +771,22 @@ class TrackListHeader extends StatelessWidget {
     final colors = ModuloColors.of(context);
     final style = theme.textTheme.labelMedium?.copyWith(
       color: colors.textSecondary,
+    );
+    // Laid out wherever the column is, and seen once it is [playsNamed]:
+    // on one line, smaller where large text would not fit, so the heads
+    // are as high with it as without.
+    final playsHeading = SizedBox(
+      width: TrackRow.playsWidth,
+      child: AnimatedOpacity(
+        opacity: playsNamed ? 1 : 0,
+        duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+        curve: Motion.enter,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text('Plays', style: style),
+        ),
+      ),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -792,15 +815,7 @@ class TrackListHeader extends StatelessWidget {
                         width: width * TrackRow.albumShare,
                         child: Text('Album', style: style),
                       ),
-                      if (plays)
-                        SizedBox(
-                          width: TrackRow.playsWidth,
-                          child: Text(
-                            'Plays',
-                            style: style,
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
+                      if (plays) playsHeading,
                       // Over the status and the heart, and with the
                       // plays, which are set to the right, the mark too.
                       SizedBox(
@@ -818,14 +833,7 @@ class TrackListHeader extends StatelessWidget {
                       SizedBox(width: handles ? 80 : 40),
                     ] else ...[
                       if (plays && width >= TrackRow.columnsFrom) ...[
-                        SizedBox(
-                          width: TrackRow.playsWidth,
-                          child: Text(
-                            'Plays',
-                            style: style,
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
+                        playsHeading,
                         // Over the status, the mark and the heart.
                         const SizedBox(width: _afterPlays),
                       ],

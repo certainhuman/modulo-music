@@ -1147,8 +1147,13 @@ class FakeServer {
   /// full player's cover is fetched.
   Completer<void>? holdLargePictures;
 
+  /// Until it completes, no picture is answered, nor so whom to credit for
+  /// it.
+  Completer<void>? holdPictures;
+
   Future<http.Response> _picture(String what, Uri url) async {
     pictureRequests.add('$what@${url.queryParameters['size']}');
+    await holdPictures?.future;
     if ((int.tryParse(url.queryParameters['size'] ?? '') ?? 0) > 250) {
       await holdLargePictures?.future;
     }

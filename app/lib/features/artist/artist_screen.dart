@@ -766,7 +766,8 @@ class _Heading extends ConsumerWidget {
 }
 
 /// Whom the license of an artist's photo asks to be named, once the photo
-/// has come.
+/// has come: a [HeldLine], there from the first frame, so the header stays
+/// still when it comes, and empty if the photo never does.
 class _PhotoCredit extends ConsumerWidget {
   const _PhotoCredit({required this.photo, required this.size});
 
@@ -777,16 +778,12 @@ class _PhotoCredit extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final pixels = artSizeFor(size * MediaQuery.devicePixelRatioOf(context));
-    final credit = ref.watch(artCreditProvider((photo, pixels))).value;
-    if (credit == null) return const SizedBox.shrink();
-    return Text(
-      credit,
-      style: theme.textTheme.labelSmall?.copyWith(
+    return HeldLine(
+      ref.watch(artCreditProvider((photo, pixels))).value,
+      style: theme.textTheme.labelSmall!.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
         fontWeight: FontWeight.w400,
       ),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
     );
   }
 }

@@ -45,7 +45,7 @@ modulo-server = { path = ".", features = ["test-support"] }
 flate2 = "1.1.11"
 futures-util = "0.3.34"
 http-body-util = "0.1.5"
-lofty = "0.25.5"
+lofty = "0.26.0"
 # A WebSocket client for the tests of the devices channel; the version
 # axum itself uses.
 tokio-tungstenite = "0.29.0"

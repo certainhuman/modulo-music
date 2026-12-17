@@ -95,7 +95,7 @@ Future<void> _goOn(WidgetTester tester, [int cards = 1]) async {
 Future<void> _openListening(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Account'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Listening'));
+  await tester.tap(find.text('Listening stats'));
   await tester.pumpAndSettle();
 }
 
@@ -239,7 +239,7 @@ const _cards = [
     'The 50 songs you played most, in the order they arrived. 3 h 28 min.',
     'Save as a playlist',
     'Play it',
-    'Kept under Listening › Years',
+    'Kept under Listening stats › Years',
   ],
 ];
 
@@ -461,7 +461,7 @@ void main() {
     });
   });
 
-  group('on the Listening page', () {
+  group('on the Listening stats page', () {
     testWidgets('every year has a tile under Years, newest first', (
       tester,
     ) async {

@@ -7,6 +7,7 @@
 // whose every letter is a square as wide as it is high, so that what is
 // measured is what people see.
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -204,6 +205,32 @@ void main() {
         testWidgets('Home fits', (tester) async {
           await _start(tester, size, start: Destination.home);
           await _scrollThrough(tester);
+        });
+
+        testWidgets('a long username leaves the account role visible', (
+          tester,
+        ) async {
+          const name = 'a-very-long-account-name-for-testing';
+          final server = FakeServer.fresh()
+            ..addAccount(name, 'test password', isAdmin: true);
+          await pumpApp(
+            tester,
+            size,
+            server: server,
+            token: server.startSession(name),
+            start: Destination.home,
+          );
+          await tester.tap(_account.first);
+          await tester.pumpAndSettle();
+
+          final role = tester.renderObject<RenderParagraph>(
+            find.text('Administrator'),
+          );
+          expect(role.didExceedMaxLines, isFalse);
+          expect(
+            tester.getRect(find.text(name)).bottom,
+            lessThanOrEqualTo(tester.getRect(find.text('Administrator')).top),
+          );
         });
 
         testWidgets('Search fits, empty and with results', (tester) async {
@@ -782,10 +809,11 @@ void main() {
       // With everything a server can offer an administrator in it, its
       // rows are a little shorter, so the last is still above the gesture
       // bar.
+      expect(find.byTooltip('Administrator'), findsOneWidget);
       for (final item in [
         'Devices',
         'Upgrades',
-        'Listening',
+        'Listening stats',
         'Settings',
         'Sign out',
       ]) {

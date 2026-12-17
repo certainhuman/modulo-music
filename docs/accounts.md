@@ -83,7 +83,7 @@ The app parses exports locally and sends selected lists and listening
 records, including song identifiers and names, timestamps, durations and
 device types when available. It omits the original archive, source account
 name and listening IP addresses. Removing an import deletes its history.
-The items it added to the library remain. See [Listening](listening.md)
+The items it added to the library remain. See [Listening stats](listening.md)
 and [retention](persistence.md).
 
 ## Sessions and sign-in limits

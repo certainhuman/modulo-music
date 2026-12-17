@@ -21,7 +21,7 @@ See [offline storage](offline.md).
 
 ## Listening statistics
 
-Select your account picture and open **Listening**. Choose four weeks
+Select your account picture and open **Listening stats**. Choose four weeks
 for daily totals or six months for weekly totals. Both end today. Select
 a bar for details. **About** means the server estimated some listening
 time from imported history. These summaries are private to your account.
@@ -47,7 +47,7 @@ statistics.
 
 **Your 2027** covers December 1, 2026 through November 30, 2027. It appears
 on December 1, 2027 with at least 20 plays. The latest review appears on
-Home in December. Find eligible years under **Listening → Years**.
+Home in December. Find eligible years under **Listening stats → Years**.
 
 The server recalculates through December 14 to include late offline
 plays. Starting December 15 it saves the summary. Later native plays and
@@ -70,7 +70,7 @@ playlist if necessary. The same playlist opens until you delete it.
 
 Imports transfer selected lists and history once. Modulo looks up audio
 separately. For [export instructions](../site/pages/use/import.md), open
-**Settings → Account → Import** or **Listening → Import listening history**.
+**Settings → Account → Import** or **Listening stats → Import listening history**.
 
 1. Download the export when the service says it's ready. Select **Choose
    an export** and choose ZIP files or extracted files.

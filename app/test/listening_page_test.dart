@@ -44,7 +44,7 @@ Finder _bar(String words) => _onPage(
 Future<void> _open(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Account'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Listening'));
+  await tester.tap(find.text('Listening stats'));
   await tester.pumpAndSettle();
 }
 
@@ -96,7 +96,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
 
-    final listening = find.text('Listening');
+    final listening = find.text('Listening stats');
     expect(listening, findsOneWidget);
     expect(
       tester.getTopLeft(listening).dy,
@@ -110,7 +110,7 @@ void main() {
     await tester.tap(listening);
     await tester.pumpAndSettle();
     expect(find.byType(ListeningPage), findsOneWidget);
-    expect(_onPage(find.text('Listening')), findsOneWidget);
+    expect(_onPage(find.text('Listening stats')), findsOneWidget);
 
     // A page over the one it was opened from, as the upgrades are.
     await tester.tap(find.byTooltip('Back'));
@@ -127,7 +127,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Upgrades'), findsOneWidget);
-    expect(find.text('Listening'), findsNothing);
+    expect(find.text('Listening stats'), findsNothing);
     expect(server.listeningAsked, isEmpty);
   });
 
@@ -140,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Listening'), findsNothing);
+    expect(find.text('Listening stats'), findsNothing);
   });
 
   testWidgets('shows four weeks: how much, a bar a day, today opened, and '
@@ -589,7 +589,7 @@ void main() {
       expect(find.text('48 h · 412 songs · 58 artists'), findsOneWidget);
       expect(_bars, findsNWidgets(28));
       // The switch has the page's width, under its name.
-      final title = _onPage(find.text('Listening'));
+      final title = _onPage(find.text('Listening stats'));
       final weeks = find.text('4 weeks');
       expect(
         tester.getTopLeft(weeks).dy,

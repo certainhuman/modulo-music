@@ -1,8 +1,8 @@
 # Server settings
 
-Select your account picture and open **Administration** to manage the
-server. Only administrators can change these settings. For playback or
-downloads on one device, open **Settings** instead.
+Select your account picture. If you're an administrator, open
+**Administration** to manage the server. For playback or downloads on
+one device, open **Settings**.
 
 ## For Docker Compose
 

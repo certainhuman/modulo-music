@@ -29,7 +29,7 @@ Download the export when the service says it's ready.
 ## Import the files
 
 1. Open **Settings → Account → Import → Choose an export**. You can also
-   choose **Import listening history** on the [Listening page](statistics.md).
+   choose **Import listening history** on the [Listening stats page](statistics.md).
 2. Select one or more ZIP files or the extracted files.
 3. Modulo reads the files on your device. Review the lists and plays and
    clear the checkboxes for anything you want to leave out.

@@ -14,11 +14,11 @@ Look for play counts on album and artist pages. In **Library → Songs**,
 sort by **Most played**. An artist's **Your most played** list appears
 after you've played five of their songs.
 
-## Listening
+## Listening stats
 
 ![Four weeks of listening with one day selected and the most played songs](../images/listening-desktop.webp){ .shot loading=lazy }
 
-Open your account menu and choose **Listening**. Select **4 weeks** for
+Open your account menu and choose **Listening stats**. Select **4 weeks** for
 daily totals or **6 months** for weekly totals. Choose a bar to see the
 albums you played during that period. Its color comes from the most
 played album. Switch between **Songs**, **Artists** and **Albums** for
@@ -33,7 +33,7 @@ Each year covers December 1 through November 30. For example, **Your 2027**
 covers December 1, 2026 through November 30, 2027. It appears on December 1,
 2027 if you have at least 20 plays.
 
-Look for the latest year on **Home** in December. Open **Listening → Years**
+Look for the latest year on **Home** in December. Open **Listening stats → Years**
 for all available years, including years from imported history.
 
 On a phone, tap the right or left side to move between cards and hold to

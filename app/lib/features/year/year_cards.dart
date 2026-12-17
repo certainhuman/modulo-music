@@ -1672,7 +1672,7 @@ class YearCardView extends StatelessWidget {
         : songs;
     final actions = _PlaylistActions(year: year, wide: wide, onLeave: onLeave);
     final kept = Text(
-      'Kept under Listening › Years',
+      'Kept under Listening stats › Years',
       textAlign: wide ? TextAlign.start : TextAlign.center,
       style: YearType.small(),
     );

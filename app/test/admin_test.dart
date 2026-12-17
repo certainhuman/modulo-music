@@ -86,6 +86,7 @@ void main() {
 
         await _openAccountMenu(tester);
         expect(find.text('Settings'), findsOneWidget);
+        expect(find.text('Administrator'), findsNothing);
         expect(find.text('Administration'), findsNothing);
 
         await tester.tap(find.text('Settings'));

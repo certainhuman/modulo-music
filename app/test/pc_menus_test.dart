@@ -15,7 +15,9 @@ import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/sidebar.dart';
+import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/account_picture.dart';
 import 'package:modulo/widgets/actions_menu.dart';
 import 'package:modulo/widgets/art_image.dart';
 import 'package:modulo/widgets/cover_grid.dart';
@@ -583,6 +585,71 @@ void main() {
       expect(tester.getRect(_item('1 day')).top, lengths.top);
     });
 
+    for (final inSidebar in [true, false]) {
+      testWidgets(
+        'the ${inSidebar ? "sidebar" : "corner"} picture stays in the menu and closes it',
+        (tester) async {
+          await pumpApp(
+            tester,
+            desktop,
+            window: inSidebar ? const WindowState() : null,
+          );
+          final picture = find.byType(AccountPicture);
+          final center = tester.getCenter(picture);
+          final closedWidth = tester.getRect(picture).width;
+          await tester.tapAt(center);
+          await tester.pump();
+          // Reduced motion shows the larger picture immediately.
+          expect(tester.getRect(picture).width, greaterThan(closedWidth));
+          await tester.pumpAndSettle();
+          expect(picture, findsOneWidget);
+          expect(tester.getRect(picture).contains(center), isTrue);
+          expect(find.byTooltip('Close account menu'), findsOneWidget);
+          await tester.tapAt(center);
+          await tester.pumpAndSettle();
+          expect(_item('Settings'), findsNothing);
+          expect(tester.getCenter(picture), center);
+        },
+      );
+    }
+
+    testWidgets('the menu opens around the picture and folds back into it', (
+      tester,
+    ) async {
+      await pumpApp(tester, desktop, motion: true);
+      final picture = find.byType(AccountPicture);
+      final center = tester.getCenter(picture);
+      final closedWidth = tester.getRect(picture).width;
+      final last = _item('Sign out').hitTestable();
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      final openingWidth = tester.getRect(picture).width;
+      expect(openingWidth, greaterThan(closedWidth));
+      final name = tester.getTopLeft(find.text('admin'));
+      expect(picture.hitTestable(), findsOneWidget);
+      expect(last, findsNothing);
+      await tester.pumpAndSettle();
+      expect(last, findsOneWidget);
+      final openWidth = tester.getRect(picture).width;
+      expect(openWidth, greaterThan(openingWidth));
+      expect(tester.getTopLeft(find.text('admin')), name);
+
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(
+        tester.getRect(picture).width,
+        inExclusiveRange(closedWidth, openWidth),
+      );
+      expect(_item('Sign out'), findsOneWidget);
+      expect(last, findsNothing);
+      await tester.pumpAndSettle();
+      expect(_item('Sign out'), findsNothing);
+      expect(tester.getCenter(picture), center);
+      expect(tester.getRect(picture).width, closedWidth);
+    });
+
     testWidgets("the account button's menu is a desktop menu like the rest", (
       tester,
     ) async {
@@ -599,10 +666,11 @@ void main() {
             .customBorder,
         isA<CircleBorder>(),
       );
-      // Open the frame after the click, all at once.
+      // With reduced motion all the rows are ready on the first frame.
       await mouse.pointAt(account);
       await tester.tap(account);
       await tester.pump();
+      expect(_item('Sign out').hitTestable(), findsOneWidget);
       expect(_item('Settings'), findsOneWidget);
       expect(
         find.ancestor(
@@ -614,9 +682,21 @@ void main() {
         findsNothing,
       );
       await tester.pumpAndSettle();
-      // Their name, marked as an administrator's.
+      // The role sits directly under the name.
       expect(find.text('admin'), findsOneWidget);
-      expect(find.byTooltip('Administrator'), findsOneWidget);
+      expect(find.text('Administrator'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Administrator')).dx,
+        tester.getTopLeft(find.text('admin')).dx,
+      );
+      expect(
+        tester.getTopLeft(find.text('Administrator')).dy,
+        greaterThan(tester.getTopLeft(find.text('admin')).dy),
+      );
+      expect(
+        tester.getSize(_item('Settings')).width,
+        greaterThanOrEqualTo(DesktopMenu.width - 2 * Space.xs),
+      );
       // The devices and the party are by the player.
       expect(_item('Devices'), findsNothing);
       expect(_item('Listen party'), findsNothing);
@@ -628,6 +708,18 @@ void main() {
         'Sign out',
       ]);
       expect(tester.getSize(_item('Settings')).height, DesktopMenu.rowHeight);
+      final signOut = _item('Sign out');
+      expect(tester.getSize(signOut), tester.getSize(_item('Settings')));
+      await mouse.pointAt(signOut);
+      final shape =
+          tester.widget<MenuItemButton>(signOut).style!.shape!.resolve({
+            WidgetState.hovered,
+          }) as RoundedRectangleBorder;
+      expect(shape.borderRadius, BorderRadius.circular(Radii.panel - Space.xs));
+      expect(
+        tester.getCenter(find.text('Sign out')).dy,
+        moreOrLessEquals(tester.getCenter(signOut).dy),
+      );
       expect(
         find.descendant(
           of: _item('Settings'),
@@ -1101,7 +1193,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(inSheet(find.text('admin')), findsOneWidget);
-      expect(inSheet(find.byTooltip('Administrator')), findsOneWidget);
+      expect(inSheet(find.text('Administrator')), findsOneWidget);
+      expect(find.byType(AccountPicture), findsOneWidget);
+      expect(inSheet(find.byType(AccountPicture)), findsOneWidget);
       expect(inSheet(find.byIcon(Icons.settings_outlined)), findsOneWidget);
       expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
       await tester.tap(sheetRow('Settings'));

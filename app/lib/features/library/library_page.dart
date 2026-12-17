@@ -531,7 +531,7 @@ class _ToolbarState extends ConsumerState<_Toolbar> {
     final List<Widget> rest;
     if (narrow) {
       final entries = <MenuEntry>[
-        if (orders.isNotEmpty) const MenuHeading('Sort'),
+        if (orders.isNotEmpty) const MenuHeading(Text('Sort')),
         for (final (label, chosen, run) in orders)
           MenuAction(label, run, icon: chosen ? Icons.check : null),
         if (grid != null) ...[

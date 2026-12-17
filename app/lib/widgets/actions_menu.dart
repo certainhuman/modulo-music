@@ -37,52 +37,11 @@ class MenuAction extends MenuEntry {
   final String? brief;
 }
 
-/// A line that only says something, as whose the account menu is.
+/// A non-interactive heading above a group of actions.
 class MenuHeading extends MenuEntry {
-  const MenuHeading(this.label, {this.mark});
+  const MenuHeading(this.child);
 
-  final String label;
-
-  /// An icon after [label], and what it means, as an administrator's.
-  final (IconData, String)? mark;
-}
-
-/// [label], followed by [mark] where it has one.
-class _HeadingText extends StatelessWidget {
-  const _HeadingText(this.label, this.mark, {required this.style});
-
-  final String label;
-  final (IconData, String)? mark;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
-    );
-    final mark = this.mark;
-    if (mark == null) return text;
-    final (icon, meaning) = mark;
-    final size = (style?.fontSize ?? 14) + 2;
-    return Row(
-      children: [
-        Flexible(child: text),
-        const SizedBox(width: Space.xs),
-        Tooltip(
-          message: meaning,
-          child: Icon(
-            icon,
-            size: size,
-            color: ModuloColors.of(context).accent,
-            semanticLabel: meaning,
-          ),
-        ),
-      ],
-    );
-  }
+  final Widget child;
 }
 
 /// Where one group ends and the next begins, on a desktop.
@@ -201,7 +160,7 @@ abstract final class DesktopMenu {
   );
 
   /// A row of a menu, or of a chooser beside one.
-  static ButtonStyle item(BuildContext context) {
+  static ButtonStyle item(BuildContext context, {bool inset = false}) {
     final theme = Theme.of(context);
     final colors = ModuloColors.of(context);
     return MenuItemButton.styleFrom(
@@ -216,6 +175,14 @@ abstract final class DesktopMenu {
       disabledIconColor: colors.textMuted,
       foregroundColor: Palette.text,
       disabledForegroundColor: colors.textMuted,
+      shape: inset
+          ? const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(
+                Radius.circular(Radii.panel - Space.xs),
+              ),
+            )
+          : null,
+      overlayColor: inset ? Palette.textMuted : null,
       textStyle: theme.textTheme.bodyMedium?.copyWith(
         fontWeight: FontWeight.w500,
       ),
@@ -228,9 +195,10 @@ abstract final class DesktopMenu {
   static List<Widget> rows(
     BuildContext context,
     List<MenuEntry> entries,
-    VoidCallback close,
-  ) {
-    final style = item(context);
+    VoidCallback close, {
+    bool inset = false,
+  }) {
+    final style = item(context, inset: inset);
     // Each with how far it reaches past its words, to the menu's edges.
     final rows = <Widget Function(EdgeInsets reach)>[];
     var divide = false;
@@ -243,10 +211,10 @@ abstract final class DesktopMenu {
         case MenuDivider():
           // Only between groups: never first, last, or twice.
           divide = rows.isNotEmpty;
-        case MenuHeading(:final label, :final mark):
+        case MenuHeading(:final child):
           if (divide) rows.add((_) => const _Divider());
           divide = false;
-          rows.add((reach) => _Heading(label, mark, reach: reach));
+          rows.add((reach) => _Heading(child, reach: reach));
         case MenuAction(
           :final label,
           :final run,
@@ -258,6 +226,7 @@ abstract final class DesktopMenu {
           divide = false;
           rows.add(
             (reach) => DesktopMenuItem(
+              style: style,
               reach: reach,
               leadingIcon: leading(icon),
               trailing: brief == null
@@ -295,7 +264,8 @@ abstract final class DesktopMenu {
       }
     }
     return [
-      for (final (index, row) in rows.indexed) row(reachOf(index, rows.length)),
+      for (final (index, row) in rows.indexed)
+        row(inset ? EdgeInsets.zero : reachOf(index, rows.length)),
     ];
   }
 
@@ -321,6 +291,7 @@ class DesktopMenuItem extends StatefulWidget {
   const DesktopMenuItem({
     super.key,
     required this.child,
+    this.style,
     this.leadingIcon,
     this.trailing,
     this.onPressed,
@@ -329,6 +300,7 @@ class DesktopMenuItem extends StatefulWidget {
   });
 
   final Widget child;
+  final ButtonStyle? style;
   final Widget? leadingIcon;
 
   /// How far it reaches above and below its words: to the menu's edge,
@@ -367,7 +339,10 @@ class _DesktopMenuItemState extends State<DesktopMenuItem> {
 
   @override
   Widget build(BuildContext context) => MenuItemButton(
-    style: DesktopMenu.reaching(DesktopMenu.item(context), widget.reach),
+    style: DesktopMenu.reaching(
+      widget.style ?? DesktopMenu.item(context),
+      widget.reach,
+    ),
     focusNode: _focus,
     statesController: _states,
     leadingIcon: widget.leadingIcon,
@@ -381,10 +356,9 @@ class _DesktopMenuItemState extends State<DesktopMenuItem> {
 
 /// A line of a desktop menu that only says something.
 class _Heading extends StatelessWidget {
-  const _Heading(this.label, this.mark, {this.reach = EdgeInsets.zero});
+  const _Heading(this.child, {this.reach = EdgeInsets.zero});
 
-  final String label;
-  final (IconData, String)? mark;
+  final Widget child;
   final EdgeInsets reach;
 
   @override
@@ -395,11 +369,12 @@ class _Heading extends StatelessWidget {
       Space.md,
       Space.xs + reach.bottom,
     ),
-    child: _HeadingText(
-      label,
-      mark,
+    child: DefaultTextStyle.merge(
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: Theme.of(context).textTheme.bodySmall
           ?.copyWith(color: ModuloColors.of(context).textSecondary),
+      child: child,
     ),
   );
 }
@@ -427,6 +402,10 @@ class MoreButton extends StatefulWidget {
     this.onOpenChanged,
     this.onOpen,
     this.child,
+    this.openChild,
+    this.desktopStyle,
+    this.desktopOffset = Offset.zero,
+    this.desktopPanel,
     this.subject,
     this.icon = Icons.more_horiz,
   });
@@ -438,8 +417,26 @@ class MoreButton extends StatefulWidget {
   /// What the menu is of, over it on a phone.
   final MenuSubject? subject;
 
+  /// Optional styling for the anchored menu, independent of the phone sheet.
+  final MenuStyle? desktopStyle;
+
+  final Offset desktopOffset;
+
+  /// A custom surface for the rows, from closed (0) to fully open (1).
+  final Widget Function(Animation<double>, Widget)? desktopPanel;
+
+  /// Lets content inside the panel move in sync with its surface.
+  static Animation<double> panelAnimationOf(MenuController menu) =>
+      switch (menu) {
+        _MoreMenuController(:final reveal?) => reveal.view,
+        _ => const AlwaysStoppedAnimation(1.0),
+      };
+
   /// Shown in place of the "…", as the account button's picture is.
   final Widget? child;
+
+  /// Keeps the button's space when its content moves into the menu.
+  final Widget? openChild;
 
   /// Done as it opens, before its entries are made.
   final VoidCallback? onOpen;
@@ -460,9 +457,33 @@ class MoreButton extends StatefulWidget {
   State<MoreButton> createState() => _MoreButtonState();
 }
 
-class _MoreButtonState extends State<MoreButton> {
-  final _menu = MenuController();
+/// Keep the anchored menu in the overlay until its panel has folded away.
+class _MoreMenuController extends MenuController {
+  AnimationController? reveal;
+
+  @override
+  void close() {
+    final animation = reveal;
+    if (animation == null || animation.isDismissed) {
+      super.close();
+    } else if (animation.status != AnimationStatus.reverse) {
+      animation.reverse().then((_) => super.close());
+    }
+  }
+}
+
+class _MoreButtonState extends State<MoreButton>
+    with SingleTickerProviderStateMixin {
+  final _menu = _MoreMenuController();
+  AnimationController? _animation;
   List<MenuEntry> _entries = const [];
+  bool _sheetOpen = false;
+
+  @override
+  void dispose() {
+    _animation?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -476,9 +497,14 @@ class _MoreButtonState extends State<MoreButton> {
     final child = widget.child;
     // A phone's menu is a sheet from the foot of the screen.
     if (isPhone(context)) {
-      void open() {
+      Future<void> open() async {
         widget.onOpen?.call();
-        showPhoneMenu(context, widget.entries, subject: widget.subject);
+        if (widget.openChild != null) setState(() => _sheetOpen = true);
+        try {
+          await showPhoneMenu(context, widget.entries, subject: widget.subject);
+        } finally {
+          if (mounted && _sheetOpen) setState(() => _sheetOpen = false);
+        }
       }
 
       if (child != null) {
@@ -489,7 +515,7 @@ class _MoreButtonState extends State<MoreButton> {
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: widget.enabled ? open : null,
-              child: child,
+              child: _sheetOpen ? widget.openChild ?? child : child,
             ),
           ),
         );
@@ -502,15 +528,35 @@ class _MoreButtonState extends State<MoreButton> {
         onPressed: widget.enabled ? open : null,
       );
     }
+    final panel = widget.desktopPanel;
+    final rows = DesktopMenu.rows(
+      context,
+      _entries,
+      _menu.close,
+      inset: panel != null,
+    );
+    final animate = panel != null && !Motion.reduced(context);
     return Semantics(
       container: true,
       child: MenuAnchor(
         controller: _menu,
-        style: DesktopMenu.flush,
-        clipBehavior: Clip.antiAlias,
+        style: widget.desktopStyle ?? DesktopMenu.flush,
+        alignmentOffset: widget.desktopOffset,
+        clipBehavior: panel == null ? Clip.antiAlias : Clip.none,
         onOpen: () => widget.onOpenChanged?.call(true),
         onClose: () => widget.onOpenChanged?.call(false),
-        menuChildren: DesktopMenu.rows(context, _entries, _menu.close),
+        menuChildren: panel == null
+            ? rows
+            : [
+                panel(
+                  MoreButton.panelAnimationOf(_menu),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: rows,
+                  ),
+                ),
+              ],
         builder: (context, menu, _) {
           void toggle() {
             if (menu.isOpen) {
@@ -519,6 +565,14 @@ class _MoreButtonState extends State<MoreButton> {
             }
             widget.onOpen?.call();
             setState(() => _entries = widget.entries(context));
+            _menu.reveal = animate
+                ? _animation ??= AnimationController(
+                    vsync: this,
+                    duration: Motion.page,
+                    reverseDuration: Motion.hover,
+                  )
+                : null;
+            _menu.reveal?.forward(from: 0);
             menu.open();
           }
 
@@ -533,7 +587,7 @@ class _MoreButtonState extends State<MoreButton> {
                 child: InkWell(
                   customBorder: const CircleBorder(),
                   onTap: widget.enabled ? toggle : null,
-                  child: child,
+                  child: menu.isOpen ? widget.openChild ?? child : child,
                 ),
               ),
             );
@@ -775,7 +829,7 @@ class _PhoneMenu extends StatelessWidget {
       switch (entry) {
         case MenuDivider():
           divide = rows.isNotEmpty || heading != null;
-        case MenuHeading(:final label, :final mark):
+        case MenuHeading(:final child):
           if (subject == null && rows.isEmpty && heading == null) {
             heading = Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -784,10 +838,11 @@ class _PhoneMenu extends StatelessWidget {
                 Space.xl,
                 Space.sm,
               ),
-              child: _HeadingText(
-                label,
-                mark,
+              child: DefaultTextStyle.merge(
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleSmall,
+                child: child,
               ),
             );
             divide = true;

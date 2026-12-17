@@ -32,9 +32,15 @@ On touchscreens, swipe right on a non-scrolling area to go back.
 Right-click on desktop or press and hold on a phone to open an item menu.
 Artist credits and album titles link to their pages.
 
-Select the account picture to open Settings, Devices, Listen party,
-Upgrades, Listening, Shared links, Administration for administrators,
-or Sign out. Some items depend on server capabilities.
+On desktop, the account picture grows slightly as the menu opens around
+it. Click the picture again to close the menu. With reduced motion, the
+menu opens and closes instantly. An administrator's role appears under
+their name or as a shield beside it on short screens.
+
+Select the picture for Upgrades, Listening stats, Shared links, Settings or
+Sign out. Administrators also see Administration. Narrow layouts include
+Devices and Listen party, which appear in the player bar on desktop.
+Some items depend on server capabilities.
 
 | Settings section | Controls |
 |---|---|

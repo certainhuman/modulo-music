@@ -109,7 +109,7 @@ class _ListeningPageState extends ConsumerState<ListeningPage> {
     Widget title({required bool wide}) => Semantics(
       header: true,
       child: Text(
-        'Listening',
+        'Listening stats',
         style: wide
             ? theme.textTheme.headlineMedium
             : theme.textTheme.headlineSmall,

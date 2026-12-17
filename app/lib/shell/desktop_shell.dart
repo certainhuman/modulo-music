@@ -147,7 +147,7 @@ class DesktopShell extends ConsumerWidget {
                                     const Positioned(
                                       top: Space.sm,
                                       right: Space.md,
-                                      child: AccountButton(),
+                                      child: AccountButton(atEnd: true),
                                     ),
                                   // While something is dragged, Up next at
                                   // the page's edge, until it shows.

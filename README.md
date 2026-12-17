@@ -21,10 +21,10 @@ from your computer to your phone or invite friends to a listen party.
 For offline listening, [download the app for your device](https://github.com/certainhuman/modulo-music/releases/latest).
 On desktop, save the archive in an empty folder and run the commands there.
 
-**Windows x64** · PowerShell
+**Windows** · PowerShell, with the `x64` or `arm64` ZIP
 
 ```powershell
-Expand-Archive .\Modulo-*-windows-x64.zip .\Modulo
+Expand-Archive .\Modulo-*-windows-*.zip .\Modulo
 .\Modulo\modulo.exe
 ```
 
@@ -35,10 +35,10 @@ ditto -xk Modulo-*-macos.zip /Applications
 open /Applications/Modulo.app
 ```
 
-**Linux x64**
+**Linux** · with the `x64` or `arm64` archive
 
 ```sh
-tar -xzf Modulo-*-linux-x64.tar.gz && ./modulo-*/modulo
+tar -xzf Modulo-*-linux-*.tar.gz && ./modulo-*/modulo
 ```
 
 **Android** · Open the ARM64 APK on your phone and tap **Install**.

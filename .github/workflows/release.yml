@@ -9,8 +9,8 @@
 #
 # The release PC runs the tests, the x86-64 image build, the desktop Linux,
 # Windows and Android builds, and publication. See ci/pc-runner/ for setup.
-# Public builds also use GitHub's ARM64 Linux runner for the server image
-# and macOS runners for the Apple apps.
+# Public builds also use GitHub's ARM64 runners for the ARM64 server image
+# and desktop apps, and macOS runners for the Apple apps.
 #
 # Only tags and people with write access can start it: it runs on that PC and
 # is given the Android signing key, so it must never run code from pull
@@ -427,12 +427,204 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # The desktop apps for ARM64, each built on GitHub's ARM64 runner, as
+  # Flutter builds only for the machine it runs on. Like the Apple apps,
+  # only while the repository is public. flutter-action has no Flutter for
+  # an ARM64 runner, so these clone it at the release's version.
+  linux-arm64:
+    name: Linux app (ARM64)
+    needs: check
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build tools and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      # Rust's standard library uses glibc 2.39's pidfd functions only where
+      # glibc has them. The LLD that rustc brings, its linker on x86-64,
+      # marks them optional; GNU ld and Ubuntu's older LLD, here, mark them
+      # required, and the bridge would not load on an older glibc.
+      - name: Link with Rust's LLD
+        run: |
+          ld="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld"
+          test -x "$ld/ld.lld"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B$ld" >> "$GITHUB_ENV"
+
+      # Where ci/libmpv-linux.sh keeps the libmpv it builds, which this
+      # runner forgets.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/modulo-release/libmpv
+          key: libmpv-linux-arm64-${{ hashFiles('ci/libmpv-linux.sh', 'ci/libmpv-linux/*') }}
+
+      - name: Linux app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build linux --release \
+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          bash ../ci/libmpv-linux.sh build/linux/arm64/release/bundle
+          bash ../ci/check-linux-bundle.sh build/linux/arm64/release/bundle
+          mkdir -p ../dist
+          tar -czf "../dist/Modulo-$VERSION-linux-arm64.tar.gz" \
+            -C build/linux/arm64/release --transform "s,^bundle,modulo-$VERSION," bundle
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-arm64-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  windows-arm64:
+    name: Windows app (ARM64)
+    needs: check
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      # media_kit has libmpv for x86-64 Windows only, so this uses
+      # shinchiro's, the one mpv.io links to, pinned. His GitHub releases
+      # last a few weeks, and SourceForge keeps his weekly builds for years.
+      LIBMPV: mpv-dev-aarch64-20261108-git-55d3feb45c.7z
+      LIBMPV_SHA256: f7d3b2d97d07b5758cb277412ed95dc55aac2112397b6d06161d0b58c3e941fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Flutter
+        run: |
+          git clone --quiet --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      # media_kit's plugin bundles the libmpv it finds in the build folder,
+      # and only fetches its x86-64 one, which an ARM64 app can't load, when
+      # there is none.
+      - name: libmpv for ARM64
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:LIBMPV
+          $date = $env:LIBMPV.Split('-')[3]
+          $urls = @(
+            "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$date/$env:LIBMPV",
+            "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/$env:LIBMPV/download"
+          )
+          $found = $false
+          foreach ($url in $urls) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $archive
+            curl.exe -fsSL --retry 3 -o $archive $url
+            if ($LASTEXITCODE -eq 0 -and (Get-FileHash -Algorithm SHA256 $archive).Hash -eq $env:LIBMPV_SHA256) {
+              $found = $true
+              break
+            }
+            Write-Output "$url did not give the pinned libmpv."
+          }
+          if (-not $found) {
+            Write-Output "::error::Neither source has $env:LIBMPV with the pinned SHA-256."
+            exit 1
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'libmpv'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Push-Location $out
+          cmake -E tar xf $archive
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
+          New-Item -ItemType Directory -Force app/build/windows/arm64/libmpv | Out-Null
+          Copy-Item (Join-Path $out 'libmpv-2.dll') app/build/windows/arm64/libmpv/
+
+      - name: Windows app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release --build-name $env:VERSION --build-number $env:GITHUB_RUN_NUMBER
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # An x86-64 library left in the bundle would fail only as it loads.
+      - name: Every program is ARM64
+        run: |
+          function Get-Machine([string]$path) {
+            $fs = [IO.File]::OpenRead($path)
+            try {
+              $br = [IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $fs.Position = $br.ReadInt32() + 4
+              return $br.ReadUInt16()
+            } finally { $fs.Dispose() }
+          }
+          $other = Get-ChildItem app/build/windows/arm64/runner/Release -Recurse -Include *.exe, *.dll |
+            Where-Object { (Get-Machine $_.FullName) -ne 0xAA64 }
+          if ($other) {
+            Write-Output "::error::Not ARM64: $($other.Name -join ', ')."
+            exit 1
+          }
+
+      - name: Start it
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path app/build/windows/arm64/runner/Release/modulo.exe) -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) {
+            Write-Output "::error::Modulo quit as it started, with code $($p.ExitCode)."
+            exit 1
+          }
+          $modules = (Get-Process -Id $p.Id).Modules.ModuleName
+          Stop-Process -Id $p.Id -Force
+          if ($modules -notcontains 'libmpv-2.dll') {
+            Write-Output "::error::Modulo did not load libmpv."
+            exit 1
+          }
+
+      - name: Zip
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path app/build/windows/arm64/runner/Release/* `
+            -DestinationPath "dist/Modulo-$env:VERSION-windows-arm64.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   release:
     name: GitHub release
-    needs: [check, image, android, linux, windows, ios, macos]
-    # The Apple apps are left out, rather than holding the release up, when
-    # their jobs were skipped (a private repository) or failed. Every other
-    # build must have worked.
+    needs: [check, image, android, linux, windows, ios, macos, linux-arm64, windows-arm64]
+    # The Apple and ARM64 desktop apps are left out, rather than holding the
+    # release up, when their jobs were skipped (a private repository) or
+    # failed. Every other build must have worked.
     if: >-
       ${{ !cancelled()
       && needs.check.result == 'success'
@@ -460,16 +652,20 @@ jobs:
       # files in.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{server-image-amd64,server-image-arm64,android-app,linux-app,windows-build,ios-app,macos-app}"
+          pattern: "{server-image-amd64,server-image-arm64,android-app,linux-app,windows-build,ios-app,macos-app,linux-arm64-app,windows-arm64-app}"
           path: ${{ runner.temp }}/dist
           merge-multiple: true
 
-      - name: Missing Apple apps
-        if: needs.ios.result == 'failure' || needs.macos.result == 'failure'
+      - name: Missing apps
+        if: >-
+          needs.ios.result == 'failure' || needs.macos.result == 'failure'
+          || needs.linux-arm64.result == 'failure' || needs.windows-arm64.result == 'failure'
         env:
           IOS: ${{ needs.ios.result }}
           MACOS: ${{ needs.macos.result }}
-        run: echo "::warning::An Apple app failed to build (iOS $IOS, macOS $MACOS); the release goes out without it."
+          LINUX_ARM64: ${{ needs.linux-arm64.result }}
+          WINDOWS_ARM64: ${{ needs.windows-arm64.result }}
+        run: echo "::warning::An app failed to build (iOS $IOS, macOS $MACOS, Linux ARM64 $LINUX_ARM64, Windows ARM64 $WINDOWS_ARM64); the release goes out without it."
 
       # SideStore finds the app, and its updates, through a source that
       # every release carries as sidestore.json, so that

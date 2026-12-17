@@ -2,15 +2,15 @@
 
 In a browser, open the server address. In an installed app, enter the
 address, select **Connect** and sign in. See the [installation guide](../site/pages/start/apps.md)
-for steps and [release files](releasing.md) for naming. Apple downloads
-depend on successful Apple builds. Check [earlier releases](https://github.com/certainhuman/modulo-music/releases)
+for steps and [release files](releasing.md) for naming. Apple and ARM64
+desktop downloads depend on those builds succeeding. Check [earlier releases](https://github.com/certainhuman/modulo-music/releases)
 if the latest lacks one.
 
 | Platform | Requirements and options |
 |---|---|
-| Windows x64 | Extract the entire ZIP and run `modulo.exe` alongside its support files. |
+| Windows x64 or ARM64 | Use the `windows-arm64` ZIP on an ARM PC. Extract the entire ZIP and run `modulo.exe` alongside its support files. |
 | Android | Use the ARM64 APK for 64-bit ARM devices or ARM32 for 32-bit devices. Install updates over the existing app. |
-| Linux x64 | Needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9 and later) and GTK 3; it brings its own libmpv. From the extracted folder run `./modulo`. Use `./install.sh` for a launcher, repeat after moving, or run `./install.sh --remove` to remove it. Set `MODULO_TITLE_BAR=system` for desktop decorations. |
+| Linux x64 or ARM64 | Use the `linux-arm64` archive on 64-bit ARM. Needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9 and later) and GTK 3; it brings its own libmpv. From the extracted folder run `./modulo`. Use `./install.sh` for a launcher, repeat after moving, or run `./install.sh --remove` to remove it. Set `MODULO_TITLE_BAR=system` for desktop decorations. |
 | macOS 12 or later | Intel and Apple silicon. The app is signed ad hoc. If you trust the download, follow [Apple's opening instructions](https://support.apple.com/en-us/102445). A changed signature may trigger another Keychain prompt for the saved login. |
 | iOS 15 or later | Install the IPA using [SideStore](https://sidestore.io). Allow local network access for LAN servers. Refresh the signature before it expires. LiveContainer controls background playback and local HTTP access for apps running inside it. |
 | Browser | The [web app](server.md#web-app) uses the server that served the page. Offline audio downloads require an installed client. |

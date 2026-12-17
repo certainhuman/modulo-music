@@ -3,7 +3,7 @@
 Open your server's address in a browser to listen immediately. For offline
 downloads, choose an installed app below. You'll find the files on the
 [latest release](https://github.com/certainhuman/modulo-music/releases/latest).
-If an Apple build is missing, check [earlier releases](https://github.com/certainhuman/modulo-music/releases).
+If an Apple or ARM64 build is missing, check [earlier releases](https://github.com/certainhuman/modulo-music/releases).
 
 In an installed app, enter the address your administrator gave you, select
 **Connect** and sign in. If you run the server yourself, see
@@ -11,7 +11,8 @@ In an installed app, enter the address your administrator gave you, select
 
 === "Windows"
 
-    1. Download `Modulo-<version>-windows-x64.zip`.
+    1. Download `Modulo-<version>-windows-x64.zip`, or `windows-arm64` for
+       a PC with an ARM processor, such as a Snapdragon laptop.
     2. Extract the ZIP and run `modulo.exe`.
 
     To update, close Modulo and extract the new ZIP into the same folder.
@@ -34,8 +35,8 @@ In an installed app, enter the address your administrator gave you, select
     Runs on distributions from 2022 on, such as Ubuntu 22.04, Debian 12,
     Fedora and Arch, with a desktop that has GTK 3. Nothing else to install.
 
-    1. Download `Modulo-<version>-linux-x64.tar.gz`, unpack it, and run
-       `modulo-<version>/modulo`.
+    1. Download `Modulo-<version>-linux-x64.tar.gz`, or `linux-arm64` on
+       64-bit ARM, unpack it, and run `modulo-<version>/modulo`.
     2. Optional — run `./install.sh` from the extracted folder to add Modulo
        to your application menu. Run it again if you move the folder.
 

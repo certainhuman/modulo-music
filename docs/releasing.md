@@ -4,7 +4,7 @@ The [release workflow](../.github/workflows/release.yml) tests and builds
 from one tag. The [release PC](release-runners.md) runs the tests, builds the
 x86-64 server and the Linux, Windows and Android apps, and publishes the
 release. For public repositories, GitHub-hosted runners build the ARM64
-server and the Apple apps.
+server and desktop apps, and the Apple apps.
 
 | Artifact | Contents and availability |
 |---|---|
@@ -14,6 +14,8 @@ server and the Apple apps.
 | `Modulo-<version>-android-arm32.apk` | Android for 32-bit ARM devices. |
 | `Modulo-<version>-linux-x64.tar.gz` | Linux bundle with its own libmpv, and launcher script. |
 | `Modulo-<version>-windows-x64.zip` | Windows bundle with `modulo.exe`. |
+| `Modulo-<version>-linux-arm64.tar.gz` | Optional Linux bundle for 64-bit ARM. |
+| `Modulo-<version>-windows-arm64.zip` | Optional Windows bundle for ARM64 PCs. |
 | `Modulo-<version>-ios.ipa` | Optional unsigned iOS app for SideStore. |
 | `Modulo-<version>-macos.zip` | Optional ad hoc signed universal macOS app. |
 | `sidestore.json` | SideStore source when an IPA or prior source is available. |
@@ -55,8 +57,8 @@ test -n "$version" && git tag "v$version" && git push origin "v$version"
 For a dry run choose **Actions → Release → Run workflow** on a branch.
 Artifacts remain available for a day. A manual tag run can publish with
 the publish input enabled. Tag pushes publish automatically once tests
-and all required server and app builds pass. Apple build failures produce
-warnings and omit the affected downloads. GitHub generates release notes.
+and all required server and app builds pass. Apple and ARM64 desktop build
+failures produce warnings and omit the affected downloads. GitHub generates release notes.
 
 ### Verify publication
 
@@ -105,16 +107,17 @@ prompt again after an update. Generate Apple icons with `app/tool/make_icons.py`
 
 ## libmpv for Linux
 
-media_kit leaves libmpv to the system on Linux, so the Linux job builds
-one with [`ci/libmpv-linux.sh`](../ci/libmpv-linux.sh) and puts it in the
+media_kit leaves libmpv to the system on Linux, so both Linux jobs build
+one with [`ci/libmpv-linux.sh`](../ci/libmpv-linux.sh) and put it in the
 bundle with its licenses. [`build.sh`](../ci/libmpv-linux/build.sh) runs in
 an AlmaLinux 9 container, for glibc 2.34, and pins every source by version
 and SHA-256 or commit: mpv, FFmpeg configured for audio only, libplacebo
 and libass. It fails if the library links to more than GTK 3's
 libraries, libstdc++ and the sound system's, needs a newer glibc, or
 doesn't play the files in `fixtures/audio`. The release PC keeps each
-build in `~/.cache/modulo-release/libmpv` until the script changes. To
-update a source, change its version and its hash or commit.
+build in `~/.cache/modulo-release/libmpv` until the script changes; the
+ARM64 job keeps it in the Actions cache. To update a source, change its
+version and its hash or commit.
 
 [`check-linux-bundle.sh`](../ci/check-linux-bundle.sh) then holds the
 bundle to RHEL 9, the oldest system it is said to run on. It fails the job
@@ -122,6 +125,29 @@ if any file needs a glibc newer than 2.34 or a libstdc++ newer than GCC
 11's, or if the app doesn't start in an AlmaLinux 9 container with GTK 3
 and no mpv, loading its own libmpv. The app is built against GLib 2.68
 (`app/linux/CMakeLists.txt`) for the same reason.
+
+## The ARM64 desktop apps
+
+Flutter builds a desktop app only for the machine it runs on, so GitHub's
+`ubuntu-24.04-arm` and `windows-11-arm` runners build these. Both jobs
+skip private repositories. They clone Flutter at `FLUTTER_VERSION`, as
+flutter-action has no ARM64 SDK. The Windows job opens the app for 20
+seconds to check that it loads libmpv. The Linux one is checked as the
+x86-64 one is: see [libmpv for Linux](#libmpv-for-linux). It links the
+bridge with the LLD that rustc brings, as rustc does on x86-64: GNU ld,
+and Ubuntu's older LLD, make glibc 2.39 functions that Rust's standard
+library uses only where they exist required.
+
+media_kit ships
+libmpv for x86-64 Windows only, so the Windows job puts an ARM64
+`libmpv-2.dll` from [shinchiro's builds](https://github.com/shinchiro/mpv-winbuild-cmake)
+where media_kit's build looks for one, and checks that every program in
+the bundle is ARM64. `LIBMPV` and `LIBMPV_SHA256` in the workflow pin it.
+His GitHub releases last a few weeks; the job falls back to his
+[SourceForge folder](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/),
+which keeps the weekly builds. To move to a newer one, pick a weekly
+`mpv-dev-aarch64` archive there and take its SHA-256 from his GitHub
+release of the same date.
 
 ## The server image on ghcr.io
 

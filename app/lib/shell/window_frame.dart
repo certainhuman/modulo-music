@@ -67,7 +67,7 @@ class WindowButtons {
 /// How the window is: maximized or not, whether it has the focus, whether
 /// it covers the whole screen, with no frame and nothing of the system's
 /// over it, how round its corners are, its buttons, and on macOS, how tall
-/// the system's title bar is.
+/// the system's title bar is and how wide its buttons are.
 @immutable
 class WindowState {
   const WindowState({
@@ -77,6 +77,7 @@ class WindowState {
     this.canFullscreen = false,
     this.cornerRadius = 0,
     this.titleBarHeight = 0,
+    this.systemButtonsWidth = 0,
     this.buttons = const WindowButtons(),
   });
 
@@ -101,6 +102,7 @@ class WindowState {
         canFullscreen: map['canFullscreen'] != false,
         cornerRadius: _length(map['cornerRadius']),
         titleBarHeight: _length(map['titleBarHeight']),
+        systemButtonsWidth: _length(map['systemButtonsWidth']),
         buttons: map.containsKey('buttons')
             ? WindowButtons.from(map['buttons'])
             : buttons,
@@ -129,6 +131,11 @@ class WindowState {
   /// runs up under, its buttons at the left over a strip that tall. Nothing
   /// elsewhere.
   final double titleBarHeight;
+
+  /// On macOS, how wide the system's three buttons are, from the first's
+  /// left edge to the last's right, as the system lays them out: wider
+  /// since macOS 26. Nothing where the runner does not say.
+  final double systemButtonsWidth;
 
   final WindowButtons buttons;
 
@@ -267,6 +274,7 @@ class WindowStateNotifier extends Notifier<WindowState> {
       fullscreen: fullscreen,
       canFullscreen: true,
       titleBarHeight: window.titleBarHeight,
+      systemButtonsWidth: window.systemButtonsWidth,
       buttons: window.buttons,
     );
     unawaited(WindowChrome.setFullscreen(fullscreen));
@@ -291,13 +299,18 @@ final ownWindowButtonsProvider = Provider<bool>(
       ref.watch(windowButtonsProvider).appEnd.isNotEmpty,
 );
 
-/// How wide the window's buttons at the start of the top row are: the
-/// system's on macOS, the app's own where the desktop has some at the start
-/// on Linux, or none.
+/// How much room the window's buttons at the start of the top row take,
+/// which what is there keeps clear of: the system's on macOS, the app's own
+/// where the desktop has some at the start on Linux, or none. None over the
+/// whole screen, where they are gone.
 final startButtonsWidthProvider = Provider<double>(
   (ref) => ref.watch(windowChromeProvider) == null
       ? 0
-      : StartButtons.widthOf(ref.watch(windowButtonsProvider)),
+      : ref.watch(
+          windowStateProvider.select(
+            (window) => window.fullscreen ? 0.0 : StartButtons.widthOf(window),
+          ),
+        ),
 );
 
 /// The window's buttons at the end of the top row, over the desktop shell:
@@ -341,15 +354,26 @@ abstract final class StartButtons {
   static const size = 18.0;
   static const gap = 4.0;
 
-  /// How wide the system's three are, on macOS.
-  static const systems = 52.0;
+  /// How wide the system's three are on macOS where the runner does not
+  /// say: as macOS 15 lays them out.
+  static const systems = 54.0;
 
   /// How tall the sidebar's top row is with them in it: the page's.
   static const row = SeamlessButtons._pageRow;
 
-  static double widthOf(WindowButtons buttons) {
-    if (WindowButtons.systemsAtStart) return systems;
-    final count = buttons.appStart.length;
+  /// How far the app's name is from them: well clear, so that it reads as
+  /// the app's rather than as one more of them.
+  static const nameGap = Space.lg;
+
+  /// How wide they are in [window]: the system's on macOS, as the runner
+  /// says; the app's own elsewhere.
+  static double widthOf(WindowState window) {
+    if (WindowButtons.systemsAtStart) {
+      return window.systemButtonsWidth > 0
+          ? window.systemButtonsWidth
+          : systems;
+    }
+    final count = window.buttons.appStart.length;
     return count == 0 ? 0 : count * size + (count - 1) * gap;
   }
 
@@ -363,7 +387,7 @@ abstract final class StartButtons {
   /// Where the app's name starts in the sidebar, from its edge, after
   /// [width] of them.
   static double nameAfter(double width) =>
-      leftOf(width) - Space.sm + width + Space.sm + Space.xs;
+      leftOf(width) - Space.sm + width + nameGap;
 
   /// Where the full player's way back starts, after [width] of them.
   static double playerAfter(double width) => playerLeft + width + Space.xs;
@@ -444,7 +468,9 @@ class WindowFrame extends ConsumerWidget {
         windowStateProvider.select((window) => window.maximized),
       );
       final buttons = ref.watch(windowButtonsProvider);
-      final start = StartButtons.widthOf(buttons);
+      // Where they are put stays as it is over the whole screen, where the
+      // system hides its own, so that they are not moved on the way out.
+      final start = ref.watch(windowStateProvider.select(StartButtons.widthOf));
       final startLeft = player
           ? StartButtons.playerLeft
           : StartButtons.leftOf(start);

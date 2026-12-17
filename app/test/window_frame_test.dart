@@ -15,12 +15,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/app.dart';
+import 'package:modulo/shell/destination.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/shell/now_playing_panel.dart';
 import 'package:modulo/shell/sidebar.dart';
 import 'package:modulo/shell/window_frame.dart';
 import 'package:modulo/theme/tokens.dart';
+import 'package:modulo/widgets/wordmark.dart';
 
 import 'support/app_harness.dart';
 import 'support/fakes.dart';
@@ -563,7 +565,12 @@ void main() {
 
   group('on macOS', () {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
-    const macWindow = WindowState(titleBarHeight: 28);
+    // The system's buttons as macOS 26 spaces them, wider than before.
+    const lightsWidth = 62.0;
+    const macWindow = WindowState(
+      titleBarHeight: 28,
+      systemButtonsWidth: lightsWidth,
+    );
 
     /// Where the app asks the runner to put the system's buttons, as it
     /// last asked: the first's left edge and their middle, or nothing for
@@ -593,13 +600,41 @@ void main() {
       return (calls: calls, placed: () => placed);
     }
 
-    /// Where the system's three buttons are, put where the app asked.
-    Rect lightsAt(Map<Object?, Object?> placed) => Rect.fromLTWH(
-      placed['left']! as double,
-      (placed['middle']! as double) - 8,
-      StartButtons.systems,
-      16,
+    /// Where the system's three buttons are, [width] across, put where the
+    /// app asked.
+    Rect lightsAt(Map<Object?, Object?> placed, {double width = lightsWidth}) =>
+        Rect.fromLTWH(
+          placed['left']! as double,
+          (placed['middle']! as double) - 8,
+          width,
+          16,
+        );
+
+    /// Where the app's name is in the sidebar: its line.
+    Rect nameAt(WidgetTester tester) => tester.getRect(
+      find.descendant(of: find.byType(Sidebar), matching: find.text('modulo')),
     );
+
+    /// Where the Home section's icon is, below the name.
+    Rect homeAt(WidgetTester tester) => tester.getRect(
+      find.descendant(
+        of: find.byType(Sidebar),
+        matching: find.byIcon(Destination.home.icon),
+      ),
+    );
+
+    /// The app's name starts well clear of [lights], and is centered on its
+    /// letters in a box whose middle is theirs (see wordmark_test.dart).
+    void nameBeside(WidgetTester tester, Rect lights) {
+      expect(nameAt(tester).left - lights.right, StartButtons.nameGap);
+      final box = tester.getRect(
+        find.descendant(
+          of: find.byType(Sidebar),
+          matching: find.byType(Wordmark),
+        ),
+      );
+      expect(box.center.dy, lights.center.dy);
+    }
 
     /// Nothing the app has to press is where the system's buttons are.
     void clearOf(WidgetTester tester, Rect lights) {
@@ -624,8 +659,9 @@ void main() {
         expect(find.byType(CaptionButtons), findsNothing);
         expect(tester.getRect(find.byType(Sidebar)).top, Space.sm);
         final placed = runner.placed()!;
-        expect(placed['left'], StartButtons.leftOf(StartButtons.systems));
+        expect(placed['left'], StartButtons.leftOf(lightsWidth));
         expect(placed['middle'], SeamlessButtons.rowMiddle);
+        nameBeside(tester, lightsAt(placed));
         await tester.tap(find.text('OK Computer').first);
         await tester.pumpAndSettle();
         expect(
@@ -643,6 +679,37 @@ void main() {
           findsNothing,
         );
         expect(find.byTooltip('Account'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      "where the runner does not say how wide they are, as macOS 15 has them",
+      variant: mac,
+      (tester) async {
+        final runner = macRunner(tester);
+        await pumpApp(
+          tester,
+          desktop,
+          window: const WindowState(titleBarHeight: 28),
+          sidebarFolded: false,
+        );
+        final placed = runner.placed()!;
+        expect(placed['left'], StartButtons.leftOf(StartButtons.systems));
+        nameBeside(tester, lightsAt(placed, width: StartButtons.systems));
+      },
+    );
+
+    testWidgets(
+      'with larger text the name is as clear of them, and as level',
+      variant: mac,
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final runner = macRunner(tester);
+        await pumpApp(tester, desktop, window: macWindow, sidebarFolded: false);
+        nameBeside(tester, lightsAt(runner.placed()!));
+        // Within the row, above the sections below it.
+        expect(nameAt(tester).bottom, lessThan(homeAt(tester).top));
       },
     );
 
@@ -745,6 +812,45 @@ void main() {
         expect(runner.calls, isEmpty);
         await says(fullscreen: false);
         expect(find.byTooltip('Back'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'in full screen, where the system hides them, the name is where it is '
+      'without them; back, after them again',
+      variant: mac,
+      (tester) async {
+        final runner = macRunner(tester);
+        await pumpApp(tester, desktop, window: macWindow, sidebarFolded: false);
+        final lights = lightsAt(runner.placed()!);
+        Future<void> says({required bool fullscreen}) async {
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            WindowChrome.channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('changed', {
+                'maximized': false,
+                'active': true,
+                'fullscreen': fullscreen,
+                'canFullscreen': false,
+                'titleBarHeight': 28.0,
+                'systemButtonsWidth': lightsWidth,
+              }),
+            ),
+            (_) {},
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await says(fullscreen: true);
+        // In line with the sections below it, as on Windows.
+        expect(nameAt(tester).left, homeAt(tester).left);
+        // Not asked to move: they are put back where they were.
+        expect(runner.placed(), {
+          'left': lights.left,
+          'middle': SeamlessButtons.rowMiddle,
+        });
+        await says(fullscreen: false);
+        nameBeside(tester, lights);
       },
     );
 
@@ -986,10 +1092,12 @@ void main() {
           'fullscreen': true,
           'canFullscreen': false,
           'titleBarHeight': 28.0,
+          'systemButtonsWidth': 62.0,
         });
         expect(state.fullscreen, isTrue);
         expect(state.canFullscreen, isFalse);
         expect(state.titleBarHeight, 28);
+        expect(state.systemButtonsWidth, 62);
         expect(state.cornerRadius, 0);
       },
     );

@@ -421,7 +421,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
             ? SizedBox(
                 height: StartButtons.row,
                 child: fold.unfoldedOnly(
-                  _Wordmark(start: StartButtons.nameAfter(buttons)),
+                  _Wordmark.besideButtons(
+                    start: StartButtons.nameAfter(buttons),
+                  ),
                 ),
               )
             : fold.unfoldedOnly(const _Wordmark(), collapses: true);
@@ -751,18 +753,43 @@ class _Panel extends StatelessWidget {
   );
 }
 
+/// The app's name at the top of the sidebar.
 class _Wordmark extends StatelessWidget {
-  const _Wordmark({this.start = 20});
+  const _Wordmark() : start = 20, beside = false;
+
+  /// After the window's buttons in the top row, as on macOS, [start] from
+  /// the sidebar's edge: as tall as the row, its letters level with the
+  /// buttons, whose middle is the row's. Narrowed rather than run past the
+  /// sidebar's edge where text is very large.
+  const _Wordmark.besideButtons({required this.start}) : beside = true;
 
   /// Where it starts, from the sidebar's edge.
   final double start;
+  final bool beside;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(start, 6 + Space.sm, 16, 10),
+  Widget build(BuildContext context) {
     // Not pressed, so that the window is moved from it.
-    child: const IgnorePointer(child: ExcludeSemantics(child: Wordmark())),
-  );
+    final mark = IgnorePointer(
+      child: ExcludeSemantics(
+        child: Wordmark(centeredIn: beside ? StartButtons.row : null),
+      ),
+    );
+    if (!beside) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(start, 6 + Space.sm, 16, 10),
+        child: mark,
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(left: start, right: Space.lg),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: mark,
+      ),
+    );
+  }
 }
 
 class _NavItem extends StatelessWidget {

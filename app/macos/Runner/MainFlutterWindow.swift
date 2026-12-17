@@ -49,10 +49,12 @@ class MainFlutterWindow: NSWindow {
 /// Over the app's own layout Dart has the buttons moved into it
 /// ("placeSystemButtons", with the first's left edge and their middle from
 /// the window's top left): into the sidebar's top row, in line with the
-/// page's. The title bar's buttons sit in a view of the system's own, which
-/// is made as tall as the place asked for, and only as wide as they need,
-/// so that nothing else at the top of the page is under it. The system lays
-/// them out again as the window changes, so they are put back each time.
+/// page's. Dart is told how wide the buttons are, as the system spaces
+/// them, to leave them that room. The title bar's buttons sit in a view of
+/// the system's own, which is made as tall as the place asked for, and only
+/// as wide as they need, so that nothing else at the top of the page is
+/// under it. The system lays them out again as the window changes, so they
+/// are put back each time.
 ///
 /// The app does not ask for full screen itself here: that is the system's,
 /// from the green button or its shortcut.
@@ -75,6 +77,10 @@ final class WindowFrame: NSObject {
   /// How tall the system had the view the buttons are in, and where it had
   /// them in it, to put them back.
   private var systemPlaces: (height: CGFloat, buttons: [NSPoint])?
+
+  /// How wide the system's buttons are, as last measured: nothing until
+  /// they are found.
+  private var buttonsWidth = 0.0
 
   init(window: MainFlutterWindow, messenger: FlutterBinaryMessenger) {
     self.window = window
@@ -123,6 +129,10 @@ final class WindowFrame: NSObject {
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
         window.styleMask.insert(.fullSizeContentView)
+        // Dark, as the app always is, so that the system draws its buttons
+        // for a dark window, grey on dark while it is not in front, whatever
+        // the system's own appearance.
+        window.appearance = NSAppearance(named: .darkAqua)
       }
       result(state(of: window))
     case "state":
@@ -291,13 +301,21 @@ final class WindowFrame: NSObject {
     return window.styleMask.contains(.fullScreen)
   }
 
-  /// How the window is, and how tall its title bar, for Dart.
+  /// How the window is, how tall its title bar, and how wide its buttons,
+  /// for Dart.
   private func state(of window: NSWindow) -> NSDictionary {
     // The title bar is what the window's frame has over the part of its
     // content that nothing covers: as the system has it, before any of its
     // buttons were moved.
     let titleBarHeight =
       systemPlaces?.height ?? max(0, window.frame.height - window.contentLayoutRect.height)
+    // From the first button's left edge to the last's right, as the system
+    // spaces them, which they keep where they are put: wider since macOS 26,
+    // so that the app leaves them room as they are. As they were before
+    // full screen, while in it, where the system has them elsewhere.
+    if !isFullScreen(window), case let (buttons, _)? = systemButtons(of: window) {
+      buttonsWidth = Double(buttons[2].frame.maxX - buttons[0].frame.minX)
+    }
     return [
       "maximized": window.isZoomed,
       "active": window.isKeyWindow,
@@ -305,6 +323,7 @@ final class WindowFrame: NSObject {
       // The app does not ask for full screen here; the system has its own.
       "canFullscreen": false,
       "titleBarHeight": Double(titleBarHeight),
+      "systemButtonsWidth": buttonsWidth,
     ]
   }
 

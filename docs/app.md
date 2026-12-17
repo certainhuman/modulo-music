@@ -23,8 +23,10 @@ See [account changes](accounts.md#account-changes) and [offline sign-in](offline
 At 840 logical pixels or wider, Home, Search and Your library appear in
 a sidebar. Drag its edge to resize it between 240 and 440 pixels or
 collapse it to icons. It collapses automatically below 1,000 pixels.
-The app remembers the width and collapse preference. Narrow layouts use
-bottom tabs and a mini player.
+The app remembers the width and collapse preference. On macOS the
+window's buttons sit at the top of the sidebar, before the app's name,
+which moves to their place in full screen. Narrow layouts use bottom tabs
+and a mini player.
 
 Each section remembers its page stack and scroll position. Back returns
 one page. Selecting the current tab again returns to its first page.

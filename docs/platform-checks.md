@@ -88,7 +88,8 @@ flutter test integration_test -d macos --dart-define=MODULO_TEST_SERVER=http://1
 
 1. Check the window controls at sign-in, with the sidebar expanded and
    collapsed, and in the full player. Resize and toggle full screen.
-   Verify alignment and that controls never cover page content.
+   Verify alignment and that controls never cover page content. The app's
+   name starts well clear of them, level with their middle.
 2. Drag empty space at the top and click immediately afterward. Double-click
    and compare with the title bar preference in **Desktop & Dock**.
 3. Check Now Playing, media keys and Keychain access after relaunch and

@@ -8,6 +8,7 @@ import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/theme/modulo_theme.dart';
+import 'package:modulo/theme/tokens.dart';
 
 /// Whether the server says how often things were played, and can be asked
 /// now: an older one cannot, and nothing of this shows then.
@@ -63,6 +64,39 @@ final artistHeardProvider = FutureProvider.autoDispose
         return null;
       }
     });
+
+/// A page header's line of how often what it is of was played, [words].
+/// Shown wherever the server counts plays, whether or not they are known
+/// yet: its room is there from the first frame, one line at the size its
+/// words will have, so nothing in the header moves when they come. It
+/// stays empty for what was never played, rather than closing up then.
+class HeaderHeardLine extends StatelessWidget {
+  const HeaderHeardLine(this.words, {super.key});
+
+  /// `null` until it is known, and for what was never played.
+  final String? words;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall!;
+    final words = this.words;
+    return AnimatedOpacity(
+      opacity: words == null ? 0 : 1,
+      duration: Motion.reduced(context) ? Duration.zero : Motion.tint,
+      curve: Motion.enter,
+      // The words are there to be read as soon as they are there.
+      alwaysIncludeSemantics: true,
+      child: Text(
+        words ?? '',
+        style: style,
+        // As high empty as with its words, whatever their glyphs.
+        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
 
 /// A song's own line, where the song is named: how often it was played,
 /// and when it was [first] heard, or else when it was last played. Nothing

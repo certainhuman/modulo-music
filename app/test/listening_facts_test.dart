@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/features/library/library_page.dart';
+import 'package:modulo/features/listening/heard.dart';
 import 'package:modulo/shell/full_player.dart';
 import 'package:modulo/shell/now_playing_bar.dart';
 import 'package:modulo/widgets/art_image.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/shelf.dart';
 import 'package:modulo/widgets/track_row.dart';
 
@@ -111,6 +115,47 @@ Future<TestGesture> _pointAt(WidgetTester tester, Finder finder) async {
   await mouse.moveTo(tester.getCenter(finder));
   await tester.pump(const Duration(milliseconds: 300));
   return mouse;
+}
+
+/// How a page's header is laid out: its height, where its title and its
+/// buttons are, and where its line of plays stands and how high it is.
+typedef _Layout = ({
+  double height,
+  Offset title,
+  double lineTop,
+  double lineHeight,
+  Offset actions,
+});
+
+_Layout _header(WidgetTester tester, String title) {
+  final header = find.byType(CollectionHeader);
+  Finder inHeader(Finder what) =>
+      find.descendant(of: header, matching: what).first;
+  return (
+    height: tester.getSize(header).height,
+    title: tester.getTopLeft(inHeader(find.text(title))),
+    lineTop: tester.getTopLeft(find.byType(HeaderHeardLine)).dy,
+    lineHeight: tester.getSize(find.byType(HeaderHeardLine)).height,
+    actions: tester.getTopLeft(inHeader(find.byType(Wrap))),
+  );
+}
+
+/// Opens a page with how often things were played held back by [server],
+/// then lets that come: the header of [title], as it was while it was on
+/// its way, and as it is once it came.
+Future<(_Layout, _Layout)> _whileHeardComes(
+  WidgetTester tester,
+  FakeServer server,
+  String title,
+  Future<void> Function() open,
+) async {
+  final held = server.holdHeard = Completer<void>();
+  await open();
+  expect(find.textContaining('plays'), findsNothing);
+  final before = _header(tester, title);
+  held.complete();
+  await tester.pumpAndSettle();
+  return (before, _header(tester, title));
 }
 
 void main() {
@@ -235,6 +280,8 @@ void main() {
 
       expect(find.text('Weird Fishes / Arpeggi'), findsOneWidget);
       expect(find.textContaining('plays'), findsNothing);
+      // Nor any room for it.
+      expect(find.byType(HeaderHeardLine), findsNothing);
       expect(find.text('Plays'), findsNothing);
       expect(find.text('92'), findsNothing);
       expect(_heardAsked(server), isEmpty);
@@ -640,7 +687,83 @@ void main() {
       expect(find.text('Popular here'), findsOneWidget);
       expect(find.text('Your most played'), findsNothing);
       expect(find.textContaining('plays'), findsNothing);
+      expect(find.byType(HeaderHeardLine), findsNothing);
       expect(_heardAsked(server), isEmpty);
     });
   });
+
+  // Where the server says how often things were played, the header's line
+  // that says so has its room from the first frame, at the height its words
+  // will have: nothing moves when they come. For what was never played the
+  // room stays, empty, rather than close up then.
+  for (final (where, size, scale) in [
+    ('in a window', desktop, 1.0),
+    ('on a phone 360 wide with text 1.3 times', const Size(360, 640), 1.3),
+  ]) {
+    group('a header $where', () {
+      setUp(() {
+        TestWidgetsFlutterBinding
+                .instance
+                .platformDispatcher
+                .textScaleFactorTestValue =
+            scale;
+      });
+      tearDown(
+        TestWidgetsFlutterBinding
+            .instance
+            .platformDispatcher
+            .clearTextScaleFactorTestValue,
+      );
+
+      testWidgets("of an album stays put when how often it was played "
+          'comes', (tester) async {
+        final server = _played();
+        await pumpApp(tester, size, server: server, now: _now);
+        final (before, after) = await _whileHeardComes(
+          tester,
+          server,
+          'In Rainbows',
+          () => _openInRainbows(tester),
+        );
+
+        expect(find.text('318 plays · last played yesterday'), findsOneWidget);
+        expect(before.lineHeight, greaterThan(0));
+        expect(after, before);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('of an album never played keeps the room it had', (
+        tester,
+      ) async {
+        final server = _unplayed();
+        await pumpApp(tester, size, server: server, now: _now);
+        final (before, after) = await _whileHeardComes(
+          tester,
+          server,
+          'In Rainbows',
+          () => _openInRainbows(tester),
+        );
+
+        expect(find.textContaining('plays'), findsNothing);
+        expect(after, before);
+      });
+
+      testWidgets('of an artist stays put when how often they were played '
+          'comes', (tester) async {
+        final server = _played();
+        await pumpApp(tester, size, server: server, now: _now);
+        final (before, after) = await _whileHeardComes(
+          tester,
+          server,
+          'Radiohead',
+          () => _openRadiohead(tester),
+        );
+
+        expect(find.text('652 plays · since Nov 2026'), findsOneWidget);
+        expect(before.lineHeight, greaterThan(0));
+        expect(after, before);
+        expect(tester.takeException(), isNull);
+      });
+    });
+  }
 }

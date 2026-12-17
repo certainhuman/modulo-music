@@ -37,11 +37,12 @@ time from imported history. These summaries are private to your account.
 | Artist | Rankings use the first credited artist. An artist's own play count includes all credits. |
 | Device | Group reported devices into phone, computer, tablet, web and other. |
 
-Album and artist pages show play totals. An artist's **Your most played**
-appears after five distinct songs. Sort library songs by **Most played**
-to compare counts. Only Modulo plays influence server popularity,
-recommendations, radio and retention. Imported plays count in personal
-statistics.
+Album and artist pages show play totals. Their line keeps its place while
+they load, empty for something never played, so the header never moves.
+An artist's **Your most played** appears after five distinct songs. Sort
+library songs by **Most played** to compare counts. Only Modulo plays
+influence server popularity, recommendations, radio and retention.
+Imported plays count in personal statistics.
 
 ### Annual reviews
 

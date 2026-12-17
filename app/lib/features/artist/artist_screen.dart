@@ -491,6 +491,8 @@ class _DiscographyState extends ConsumerState<_Discography> {
         ],
         details: artist.details,
         disambiguation: artist.disambiguation,
+        counted:
+            artist.catalogId != null && ref.watch(listeningAvailableProvider),
         heard: heard,
       ),
       slivers: [
@@ -702,12 +704,18 @@ class _Heading extends ConsumerWidget {
     this.details = const [],
     this.disambiguation,
     this.actions = const [],
+    this.counted = false,
     this.heard,
   });
 
   final String name;
 
-  /// How often the person played them, where the server says.
+  /// Whether the server says how often the person played them: the line
+  /// that says so has its room from the start then, so nothing moves when
+  /// [heard] comes.
+  final bool counted;
+
+  /// How often the person played them, once known.
   final Plays? heard;
 
   /// What can be done: play, follow.
@@ -738,12 +746,9 @@ class _Heading extends ConsumerWidget {
       footnote: (size) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (heard != null && heard.plays > 0)
-            Text(
-              heardFrom(heard),
-              style: theme.textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          if (counted)
+            HeaderHeardLine(
+              heard != null && heard.plays > 0 ? heardFrom(heard) : null,
             ),
           if (disambiguation != null && disambiguation.isNotEmpty)
             Text(

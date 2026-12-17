@@ -69,6 +69,8 @@ Map<String, dynamic> playingParanoid({
 Future<void> playHere(WidgetTester tester) async {
   await tester.tap(find.text('OK Computer'));
   await tester.pumpAndSettle();
+  // On the narrowest phone it is under the player's bar at first.
+  await scrollTo(tester, find.text('Paranoid Android'));
   await tester.tap(find.text('Paranoid Android'));
   await tester.pumpAndSettle();
   await tester.pump(told);

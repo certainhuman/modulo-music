@@ -224,15 +224,15 @@ class _Header extends ConsumerWidget {
       // There from the start, for the cover that opened the page to
       // land on.
       art: CoverArt(ArtSource.album(albumId)),
-      // How often it was played, once it has been.
-      footnote: heard == null || heard.plays == 0
-          ? null
-          : (_) => Text(
-              heardLately(heard, ref.read(clockProvider)()),
-              style: Theme.of(context).textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+      // How often it was played, once it has been: its room kept from the
+      // start wherever the server says, so nothing moves when it comes.
+      footnote: ref.watch(listeningAvailableProvider)
+          ? (_) => HeaderHeardLine(
+              heard == null || heard.plays == 0
+                  ? null
+                  : heardLately(heard, ref.read(clockProvider)()),
+            )
+          : null,
       title: album_?.title,
       eyebrow: album_ == null ? null : album_.kind ?? 'Album',
       credits: album_ == null

@@ -962,6 +962,10 @@ class FakeServer {
   /// When set, an album's page does not answer until this completes.
   Completer<void>? holdAlbums;
 
+  /// When set, how often a track, an album or an artist was played is not
+  /// answered until this completes.
+  Completer<void>? holdHeard;
+
   /// The MusicBrainz IDs of the albums added, in order. Only "Pablo Honey"
   /// can be added.
   final imports = <String>[];
@@ -3262,11 +3266,13 @@ class FakeServer {
         return _json({'playlist': _playlistAs('admin', made.id)});
       case ('GET', ['api', 'v1', 'catalog', 'tracks', final id, 'heard'])
           when listeningAvailable:
+        await holdHeard?.future;
         return _listed(id) == null
             ? _error(404, 'not_found', 'no such track')
             : _json(_heard([id]));
       case ('GET', ['api', 'v1', 'catalog', 'albums', final id, 'heard'])
           when listeningAvailable:
+        await holdHeard?.future;
         final album = _album(id);
         if (album == null) return _error(404, 'not_found', 'no such album');
         final ids = [
@@ -3284,6 +3290,7 @@ class FakeServer {
         });
       case ('GET', ['api', 'v1', 'catalog', 'artists', final id, 'heard'])
           when listeningAvailable:
+        await holdHeard?.future;
         // Their songs among those played, most played first, then as
         // they were first played.
         final theirs = <(Map<String, dynamic>, int)>[

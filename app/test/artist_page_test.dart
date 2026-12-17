@@ -325,7 +325,9 @@ void main() {
         );
         expect(_secondLine(tester, 'Together 2'), 'ft. Björk');
         expect(_secondLine(tester, 'Together 3'), 'ft. Ann, Bea & Cy');
-        // Theirs alone: nothing under it.
+        // Theirs alone: nothing under it. On a phone it is under the
+        // screen's foot, past the room the header keeps for their plays.
+        await scrollTo(tester, find.text('Paranoid Android'));
         expect(_secondLine(tester, 'Paranoid Android'), isNull);
         expect(
           find.descendant(

@@ -340,21 +340,19 @@ impl Server {
         state.metadata.apply().await?;
         Arc::clone(&self.discovery).start();
 
-        // Lyrics kept from LRCLIB before word times were are asked for
-        // again, one at a time, while the server serves.
+        // Lyrics kept from LRCLIB before the way they are chosen last
+        // changed are asked for again, one at a time, while the server
+        // serves.
         {
             let lyrics = Arc::clone(&state.lyrics);
             tokio::spawn(async move {
-                match lyrics
-                    .ask_again_for_words(std::time::Duration::from_secs(2))
-                    .await
-                {
+                match lyrics.ask_again(std::time::Duration::from_secs(2)).await {
                     Ok(0) => {}
-                    Ok(gained) => {
-                        tracing::info!(gained, "found when each word is sung in lyrics kept");
+                    Ok(changed) => {
+                        tracing::info!(changed, "lyrics kept from LRCLIB put right");
                     }
                     Err(error) => {
-                        tracing::info!(%error, "could not ask LRCLIB again for word times");
+                        tracing::info!(%error, "could not ask LRCLIB again for lyrics kept");
                     }
                 }
             });

@@ -129,8 +129,11 @@ The server rereads local lyrics on each request. It checks these sources in orde
    beside `03 Night Drive.flac`.
 2. Embedded `LYRICS`, `UNSYNCEDLYRICS` or ID3 `USLT` tags.
 3. LRCLIB lookup by title, artist, album and length, then title and
-   artist within three seconds of the track duration. Prefer word
-   timings over line timings. Limit concurrent requests to two.
+   artist within three seconds of the track duration. A song on no
+   catalog album uses the album MusicBrainz lists for it. Among search
+   matches, prefer the timing most matches share: first and last sung
+   lines within two seconds. Then prefer word timings over line timings.
+   Limit concurrent requests to two.
 
 Enhanced LRC uses word timestamps such as
 `[00:12.00]<00:12.00>Night <00:12.40>drive`. A lone `[Instrumental]`
@@ -138,9 +141,10 @@ marks an instrumental. Local lyrics omit a trailing source attribution
 line added by taggers.
 
 The database retains LRCLIB lyrics indefinitely, misses for two weeks
-and service failures for five minutes. After startup, the server checks
-older entries for word timings once, most recently played first, at one
-track every two seconds.
+and service failures for five minutes. After an upgrade that changes how
+lyrics are chosen, the server asks LRCLIB once more for each stored
+entry, most recently played first, at one track every two seconds. A
+different answer replaces the entry. An entry LRCLIB no longer has stays.
 
 ## Recommendations
 

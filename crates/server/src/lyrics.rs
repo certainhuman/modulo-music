@@ -7,12 +7,14 @@
 //! each time. What LRCLIB says is kept in the database: lyrics for good, and
 //! that there are none for two weeks. LRCLIB is asked by title, artist,
 //! album and length first, as it suggests, and failing that searched by
-//! title and artist, taking a match of about the same length.
+//! title and artist, taking a match of about the same length, timed as most
+//! such matches are.
 //!
 //! Where lyrics say when each word is sung, that is kept too: in enhanced
 //! LRC (`<mm:ss.xx>` before each word) in a file, and in LRCLIB's word-timed
 //! lyrics, which come in a Lyricsfile (YAML). Lyrics kept from LRCLIB before
-//! word times were are asked for again, gently, as the server starts.
+//! the way they are chosen last changed are asked for again, gently, as the
+//! server starts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -42,6 +44,9 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(5 * 60);
 const AT_ONCE: usize = 2;
 /// How far a search result's length may be from the track's, in seconds.
 const LENGTH_SLACK: f64 = 3.0;
+/// How far apart two search results' first and last sung lines may start
+/// for them to be timed alike, in milliseconds.
+const TIMING_SLACK_MS: u64 = 2_000;
 
 /// One line of lyrics, and when it is sung.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -410,6 +415,62 @@ impl Record {
             .iter()
             .any(|text| text.as_deref().is_some_and(|text| !text.trim().is_empty()))
     }
+
+    /// Its timed lines: word-timed where it has them, and otherwise
+    /// line-timed.
+    fn lines(&self) -> Option<Vec<Line>> {
+        let worded = self
+            .lyricsfile
+            .as_deref()
+            .filter(|_| self.has_word_sync)
+            .and_then(lines_of_lyricsfile);
+        worded.or_else(|| self.synced_lyrics.as_deref().map(parse_lrc))
+    }
+}
+
+/// When the first and last lines with words start, in milliseconds.
+fn span_of(lines: &[Line]) -> Option<(u64, u64)> {
+    let mut sung = lines.iter().filter(|line| !line.text.trim().is_empty());
+    let first = sung.next()?.time_ms;
+    Some((first, sung.last().map_or(first, |line| line.time_ms)))
+}
+
+/// Whether two spans of sung lines are timed alike.
+fn alike((first, last): (u64, u64), (other_first, other_last): (u64, u64)) -> bool {
+    first.abs_diff(other_first) <= TIMING_SLACK_MS && last.abs_diff(other_last) <= TIMING_SLACK_MS
+}
+
+/// The best of what a search found for a track: of those timed, the one
+/// whose timing the most others share, as LRCLIB keeps many copies of a
+/// song's lyrics and the odd one is timed for another cut of it, or badly.
+/// Among those timed alike, word-timed first, then line-timed, then the
+/// first found. Failing all that, plain words, and then an instrumental.
+fn best_of<'a>(records: &[&'a Record]) -> Option<&'a Record> {
+    let worded: Vec<(&Record, Option<(u64, u64)>)> = records
+        .iter()
+        .filter(|record| record.has_words())
+        .map(|record| (*record, record.lines().as_deref().and_then(span_of)))
+        .collect();
+    let sharing = |span: Option<(u64, u64)>| {
+        span.map_or(0, |span| {
+            worded
+                .iter()
+                .filter(|(_, other)| other.is_some_and(|other| alike(span, other)))
+                .count()
+        })
+    };
+    worded
+        .iter()
+        .rev()
+        .max_by_key(|(record, span)| {
+            (
+                sharing(*span),
+                record.has_word_sync,
+                record.synced_lyrics.is_some(),
+            )
+        })
+        .map(|(record, _)| *record)
+        .or_else(|| records.iter().find(|record| record.instrumental).copied())
 }
 
 /// What a lookup is about.
@@ -541,6 +602,17 @@ impl Lyrics {
         .bind(id)
         .fetch_optional(&self.db)
         .await?;
+        // A song on no album of the catalog's still has the album it comes
+        // from, as MusicBrainz says and as it is shown with.
+        let album = match album {
+            Some(album) => Some(album),
+            None => {
+                sqlx::query_scalar("SELECT title FROM track_release_group WHERE track_id = ?")
+                    .bind(id)
+                    .fetch_optional(&self.db)
+                    .await?
+            }
+        };
         let renditions: Vec<(String, String, Option<i64>)> = sqlx::query_as(
             "SELECT provider, provider_ref, duration_ms FROM rendition WHERE track_id = ?",
         )
@@ -624,7 +696,7 @@ impl Lyrics {
         let synced = found.and_then(|found| found.lines.as_deref()).map(lrc_of);
         sqlx::query(
             "INSERT INTO lyrics
-                 (track_id, synced, plain, instrumental, source, fetched_at, words_asked)
+                 (track_id, synced, plain, instrumental, source, fetched_at, asked_again)
              VALUES (?, ?, ?, ?, ?, ?, 1)
              ON CONFLICT (track_id) DO UPDATE SET
                  synced = excluded.synced,
@@ -632,7 +704,7 @@ impl Lyrics {
                  instrumental = excluded.instrumental,
                  source = excluded.source,
                  fetched_at = excluded.fetched_at,
-                 words_asked = 1",
+                 asked_again = 1",
         )
         .bind(id)
         .bind(synced)
@@ -645,16 +717,18 @@ impl Lyrics {
         Ok(())
     }
 
-    /// Asks LRCLIB again for lyrics kept before word times were, one track
-    /// at a time with `pause` between, those played most lately first.
-    /// Lyrics that now say when each word is sung take the place of those
-    /// kept; otherwise what is kept stays, and is not asked about again.
-    /// Stops at the first failure to reach LRCLIB, to go on when the server
-    /// next starts. Says how many tracks gained word times.
-    pub async fn ask_again_for_words(&self, pause: Duration) -> Result<u32, String> {
+    /// Asks LRCLIB again for lyrics kept before the way they are chosen
+    /// last changed (when word times were first kept, and when a search's
+    /// matches came to be chosen by the timing most of them share), one
+    /// track at a time with `pause` between, those played most lately
+    /// first. What LRCLIB gives now takes the place of what is kept where it
+    /// differs; where it gives nothing, what is kept stays. Each is asked
+    /// about once. Stops at the first failure to reach LRCLIB, to go on when
+    /// the server next starts. Says how many tracks' lyrics changed.
+    pub async fn ask_again(&self, pause: Duration) -> Result<u32, String> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT l.track_id FROM lyrics l
-             WHERE l.source = 'lrclib' AND l.words_asked = 0
+             WHERE l.source = 'lrclib' AND l.asked_again = 0
                AND (l.synced IS NOT NULL OR l.plain IS NOT NULL)
              ORDER BY (SELECT MAX(p.played_at) FROM play p WHERE p.track_id = l.track_id)
                  DESC NULLS LAST",
@@ -662,7 +736,7 @@ impl Lyrics {
         .fetch_all(&self.db)
         .await
         .map_err(|error| error.to_string())?;
-        let mut gained = 0;
+        let mut changed = 0;
         for (index, id) in ids.into_iter().enumerate() {
             if index > 0 {
                 tokio::time::sleep(pause).await;
@@ -674,27 +748,25 @@ impl Lyrics {
                 continue;
             };
             let found = self.ask_lrclib(&wanted).await?;
-            let worded = found.as_ref().is_some_and(|found| {
-                found
-                    .lines
-                    .iter()
-                    .flatten()
-                    .any(|line| line.words.is_some())
-            });
-            if worded {
+            let kept = self
+                .kept(id)
+                .await
+                .map_err(|error| error.to_string())?
+                .flatten();
+            if found.is_some() && found != kept {
                 self.keep(id, found.as_ref())
                     .await
                     .map_err(|error| error.to_string())?;
-                gained += 1;
+                changed += 1;
             } else {
-                sqlx::query("UPDATE lyrics SET words_asked = 1 WHERE track_id = ?")
+                sqlx::query("UPDATE lyrics SET asked_again = 1 WHERE track_id = ?")
                     .bind(id)
                     .execute(&self.db)
                     .await
                     .map_err(|error| error.to_string())?;
             }
         }
-        Ok(gained)
+        Ok(changed)
     }
 
     /// Asks LRCLIB. `Ok(None)` when it has nothing.
@@ -728,25 +800,15 @@ impl Lyrics {
             .append_pair("track_name", &wanted.title)
             .append_pair("artist_name", &wanted.artist);
         let records = self.fetch::<Vec<Record>>(url).await?.unwrap_or_default();
-        let near = |record: &&Record| match (wanted.seconds, record.duration) {
-            (Some(wanted), Some(theirs)) => (wanted - theirs).abs() <= LENGTH_SLACK,
-            // Without a length to go by, any will do.
-            _ => true,
-        };
-        // Word-timed first, then line-timed: the first of the best.
-        let best = records
+        let near: Vec<&Record> = records
             .iter()
-            .filter(near)
-            .filter(|record| record.has_words())
-            .rev()
-            .max_by_key(|record| (record.has_word_sync, record.synced_lyrics.is_some()))
-            .or_else(|| {
-                records
-                    .iter()
-                    .filter(near)
-                    .find(|record| record.instrumental)
-            });
-        Ok(best.cloned().and_then(found_from_record))
+            .filter(|record| match (wanted.seconds, record.duration) {
+                (Some(wanted), Some(theirs)) => (wanted - theirs).abs() <= LENGTH_SLACK,
+                // Without a length to go by, any will do.
+                _ => true,
+            })
+            .collect();
+        Ok(best_of(&near).cloned().and_then(found_from_record))
     }
 
     /// GETs `url` as JSON: `None` for a 404.
@@ -774,14 +836,8 @@ impl Lyrics {
 /// What LRCLIB said: its word-timed lyrics where it has them, and
 /// otherwise its line-timed ones.
 fn found_from_record(record: Record) -> Option<Found> {
-    let worded = record
-        .lyricsfile
-        .as_deref()
-        .filter(|_| record.has_word_sync)
-        .and_then(lines_of_lyricsfile);
-    let lines = worded.or_else(|| record.synced_lyrics.as_deref().map(parse_lrc));
     found_from_lines(
-        lines,
+        record.lines(),
         record.plain_lyrics,
         record.instrumental,
         Source::Lrclib,
@@ -1004,6 +1060,41 @@ mod tests {
         assert_eq!(
             timed.lines,
             Some(vec![line(1_000, "Invented"), line(2_000, "Words")])
+        );
+    }
+
+    #[test]
+    fn of_several_matches_the_timing_most_share_is_taken() {
+        let timed = |synced: &str, has_word_sync| Record {
+            duration: Some(211.0),
+            instrumental: false,
+            plain_lyrics: Some("Invented\nWords".into()),
+            synced_lyrics: Some(synced.into()),
+            has_word_sync,
+            lyricsfile: has_word_sync.then(|| {
+                "lines:\n- text: Invented\n  start_ms: 5000\n  words:\n  - text: Invented\n    \
+                 start_ms: 5000\n- text: Words\n  start_ms: 90000\n"
+                    .into()
+            }),
+        };
+        let early = timed("[00:05.00]Invented\n[01:30.00]Words", true);
+        let usual = timed("[00:11.00]Invented\n[03:00.00]Words", false);
+        let near_enough = timed("[00:12.50]Invented\n[02:58.20]Words\n[03:20.00]", false);
+        let plain = Record {
+            synced_lyrics: None,
+            ..timed("", false)
+        };
+        let pick = |records: &[&Record]| best_of(records).and_then(|record| record.lines());
+
+        // Word times do not make up for timing that the others don't share,
+        // and a pause after the last words is no line of them.
+        assert_eq!(pick(&[&plain, &early, &usual, &near_enough]), usual.lines());
+        // Where none is shared more, word times come first.
+        assert_eq!(pick(&[&plain, &usual, &early]), early.lines());
+        // Plain words, failing any timed.
+        assert_eq!(
+            best_of(&[&plain]).map(|record| &record.plain_lyrics),
+            Some(&plain.plain_lyrics)
         );
     }
 

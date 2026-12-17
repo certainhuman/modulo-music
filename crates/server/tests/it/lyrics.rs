@@ -161,6 +161,143 @@ async fn failing_that_a_search_finds_a_match_of_about_the_same_length() {
     assert_eq!(lyrics["plain"], "Timed, about right");
 }
 
+const THREE_LINES: &str = "An invented first line\nAn invented second line\nAn invented last line";
+
+/// A record of [`THREE_LINES`], timed as if sped up.
+fn timed_early() -> Value {
+    record(
+        284.0,
+        Some(
+            "[00:07.86]An invented first line\n[00:52.00]An invented second line\n\
+             [02:26.25]An invented last line",
+        ),
+        Some(THREE_LINES),
+    )
+}
+
+/// Two records of [`THREE_LINES`], timed as most copies are: near enough
+/// alike.
+fn timed_as_most() -> [Value; 2] {
+    [
+        record(
+            283.0,
+            Some(
+                "[00:11.68]An invented first line\n[01:10.00]An invented second line\n\
+                 [03:18.01]An invented last line",
+            ),
+            Some(THREE_LINES),
+        ),
+        record(
+            284.0,
+            Some(
+                "[00:11.61]An invented first line\n[01:09.50]An invented second line\n\
+                 [03:16.64]An invented last line",
+            ),
+            Some(THREE_LINES),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_search_takes_the_timing_most_matches_share() {
+    let setup = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&setup.server)
+        .await;
+    let [usual, near] = timed_as_most();
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        // The length and the words, but badly timed, is found first.
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([timed_early(), usual, near])))
+        .mount(&setup.server)
+        .await;
+    let airbag = setup.track("Airbag").await;
+
+    let (status, lyrics) = setup.lyrics(&airbag).await;
+
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(lyrics["lines"][0]["time_ms"], 11_680, "{lyrics}");
+    assert_eq!(lyrics["lines"][2]["time_ms"], 198_010, "{lyrics}");
+}
+
+#[tokio::test]
+async fn a_song_on_no_album_is_asked_for_with_the_album_it_comes_from() {
+    use modulo_server::catalog::import;
+    use modulo_server::musicbrainz::model::{
+        Artist, ArtistCredit, Recording, RecordingRelease, RecordingReleaseGroup,
+    };
+    use uuid::Uuid;
+
+    let server = MockServer::start().await;
+    let state = crate::support::state(&server).await;
+    let app = modulo_server::api::router(state.clone());
+    // As from a search or the radio: the song, without its album.
+    let recording = Recording {
+        id: Uuid::from_u128(1),
+        title: "Night Swim".to_owned(),
+        length: Some(210_904),
+        artist_credit: vec![ArtistCredit {
+            name: "The Placeholders".to_owned(),
+            joinphrase: String::new(),
+            artist: Artist {
+                id: Uuid::from_u128(2),
+                name: "The Placeholders".to_owned(),
+                sort_name: "Placeholders, The".to_owned(),
+                disambiguation: None,
+                kind: Some("Group".to_owned()),
+                country: None,
+                score: None,
+                provisional: false,
+            },
+        }],
+        first_release_date: None,
+        releases: vec![RecordingRelease {
+            title: "Invented Album".to_owned(),
+            status: Some("Official".to_owned()),
+            date: Some("2024-04-26".to_owned()),
+            release_group: Some(RecordingReleaseGroup {
+                id: Uuid::from_u128(3),
+                title: Some("Invented Album".to_owned()),
+                primary_type: Some("Album".to_owned()),
+                secondary_types: Some(Vec::new()),
+            }),
+        }],
+        score: None,
+    };
+    let track = import::import_recording(&state.db, &recording)
+        .await
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .and(query_param("track_name", "Night Swim"))
+        .and(query_param("artist_name", "The Placeholders"))
+        .and(query_param("album_name", "Invented Album"))
+        .and(query_param("duration", "211"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record(
+            211.0,
+            Some(SYNCED),
+            Some("An invented first line\nAn invented second line"),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let (status, lyrics) = get(&app, &format!("/api/v1/catalog/tracks/{track}/lyrics")).await;
+
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(lyrics["lines"][1]["time_ms"], 3500);
+    let searched = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/lrclib/api/search")
+        .count();
+    assert_eq!(searched, 0);
+}
+
 /// LRCLIB's Lyricsfile for [`SYNCED`], saying when the first line's words
 /// are sung.
 const LYRICSFILE: &str = "version: '1.0'\nlines:\n\
@@ -250,7 +387,7 @@ async fn a_search_takes_a_word_timed_match_first() {
 }
 
 #[tokio::test]
-async fn lyrics_kept_before_word_times_are_asked_for_again() {
+async fn lyrics_kept_are_asked_for_again_once() {
     let setup = Setup::new().await;
     Mock::given(method("GET"))
         .and(path("/lrclib/api/get"))
@@ -267,8 +404,8 @@ async fn lyrics_kept_before_word_times_are_asked_for_again() {
         let (status, _) = setup.lyrics(track).await;
         assert_eq!(status, StatusCode::OK);
     }
-    // As a server kept them before word times were.
-    sqlx::query("UPDATE lyrics SET words_asked = 0")
+    // As a server kept them before the way lyrics are chosen last changed.
+    sqlx::query("UPDATE lyrics SET asked_again = 0")
         .execute(&setup.state.db)
         .await
         .unwrap();
@@ -280,16 +417,9 @@ async fn lyrics_kept_before_word_times_are_asked_for_again() {
         .up_to_n_times(1)
         .mount(&setup.server)
         .await;
-    assert!(
-        setup
-            .state
-            .lyrics
-            .ask_again_for_words(Duration::ZERO)
-            .await
-            .is_err()
-    );
+    assert!(setup.state.lyrics.ask_again(Duration::ZERO).await.is_err());
 
-    // LRCLIB now has Airbag's word times, but still not Let Down's.
+    // LRCLIB now has Airbag's word times, and Let Down's lyrics as before.
     Mock::given(method("GET"))
         .and(path("/lrclib/api/get"))
         .and(query_param("track_name", "Airbag"))
@@ -301,13 +431,13 @@ async fn lyrics_kept_before_word_times_are_asked_for_again() {
         .and(query_param("track_name", "Let Down"))
         .respond_with(ResponseTemplate::new(200).set_body_json(record(
             299.0,
-            Some("[00:02.00]Let Down's invented line"),
-            Some("Let Down's invented line"),
+            Some(SYNCED),
+            Some("An invented first line\nAn invented second line"),
         )))
         .mount(&setup.server)
         .await;
-    let gained = setup.state.lyrics.ask_again_for_words(Duration::ZERO).await;
-    assert_eq!(gained, Ok(1));
+    let changed = setup.state.lyrics.ask_again(Duration::ZERO).await;
+    assert_eq!(changed, Ok(1));
 
     let (_, lyrics) = setup.lyrics(&airbag).await;
     assert_eq!(lyrics["lines"][0], first_line_worded());
@@ -318,11 +448,75 @@ async fn lyrics_kept_before_word_times_are_asked_for_again() {
 
     // Each is asked about once.
     let asked = setup.asked("/lrclib/api/get").await;
-    assert_eq!(
-        setup.state.lyrics.ask_again_for_words(Duration::ZERO).await,
-        Ok(0)
-    );
+    assert_eq!(setup.state.lyrics.ask_again(Duration::ZERO).await, Ok(0));
     assert_eq!(setup.asked("/lrclib/api/get").await, asked);
+}
+
+#[tokio::test]
+async fn lyrics_kept_timed_unlike_most_matches_are_put_right() {
+    let setup = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&setup.server)
+        .await;
+    // What a search found before: for Airbag, only the badly timed copy.
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        .and(query_param("track_name", "Airbag"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([timed_early()])))
+        .mount(&setup.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        .and(query_param("track_name", "Let Down"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([record(
+            299.0,
+            Some(SYNCED),
+            Some("An invented first line\nAn invented second line"),
+        )])))
+        .mount(&setup.server)
+        .await;
+    let airbag = setup.track("Airbag").await;
+    let let_down = setup.track("Let Down").await;
+    let (_, lyrics) = setup.lyrics(&airbag).await;
+    assert_eq!(lyrics["lines"][0]["time_ms"], 7_860, "{lyrics}");
+    let (status, _) = setup.lyrics(&let_down).await;
+    assert_eq!(status, StatusCode::OK);
+    // Kept, as before this server; then asked again as it starts.
+    sqlx::query("UPDATE lyrics SET asked_again = 0")
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    setup.server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/get"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&setup.server)
+        .await;
+    let [usual, near] = timed_as_most();
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        .and(query_param("track_name", "Airbag"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([timed_early(), usual, near])))
+        .mount(&setup.server)
+        .await;
+    // LRCLIB no longer has Let Down's.
+    Mock::given(method("GET"))
+        .and(path("/lrclib/api/search"))
+        .and(query_param("track_name", "Let Down"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&setup.server)
+        .await;
+
+    assert_eq!(setup.state.lyrics.ask_again(Duration::ZERO).await, Ok(1));
+
+    let (_, lyrics) = setup.lyrics(&airbag).await;
+    assert_eq!(lyrics["lines"][0]["time_ms"], 11_680, "{lyrics}");
+    // What was kept stays where LRCLIB now has nothing.
+    let (status, lyrics) = setup.lyrics(&let_down).await;
+    assert_eq!(status, StatusCode::OK, "{lyrics}");
+    assert_eq!(lyrics["lines"][1]["time_ms"], 3_500, "{lyrics}");
 }
 
 #[tokio::test]

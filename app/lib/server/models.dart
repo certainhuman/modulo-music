@@ -1426,8 +1426,8 @@ class RecommendationSection {
     },
   );
 
-  /// `jump_back_in`, `new_releases`, `your_artists`, `others_playing`,
-  /// `similar_artists` or `artists_to_try`.
+  /// `jump_back_in`, `new_releases`, `your_artists`, `similar_artists` or
+  /// `artists_to_try`.
   final String kind;
   final String title;
   final List<Suggestion> albums;

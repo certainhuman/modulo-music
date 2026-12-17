@@ -151,7 +151,6 @@ Home omits empty sections.
 | Jump back in | Recently played albums. |
 | New from artists you follow | Releases in the past 90 days with a known day, newest first. |
 | More from artists you play | Unplayed library albums by frequently played artists. |
-| Others here are playing | Albums you haven't played that at least two other accounts played in the past month. |
 | Artists like … | Similar artists for your top three, with library albums or popular studio albums from MusicBrainz. |
 | Artists you might like | Similar artists outside your library, strongest matches first. |
 

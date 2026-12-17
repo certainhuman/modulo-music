@@ -67,8 +67,8 @@ one-letter search, press Enter. Add the artist's name to narrow the results.
 ## Home
 
 **Jump back in** shows recent albums. **New from artists you follow**
-shows recent releases. **Others here are playing** shows albums played
-by at least two other people in the past month, without naming listeners.
+shows recent releases. Home draws only on your own listening, never on
+what others on the server play.
 
 ## Keyboard shortcuts
 

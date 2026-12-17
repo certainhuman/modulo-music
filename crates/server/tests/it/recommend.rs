@@ -2,10 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::support::{get, send};
+use crate::support::get;
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::StatusCode;
 use modulo_server::discover::{Discovery, Round};
 use modulo_server::listenbrainz::ListenBrainz;
 use modulo_server::{AppState, api, auth};
@@ -144,16 +143,6 @@ impl Server {
         assert_eq!(status, StatusCode::OK, "{body}");
         body["sections"].as_array().unwrap().clone()
     }
-
-    async fn sections_for(&self, token: &str) -> Vec<Value> {
-        let request = Request::get("/api/v1/recommendations")
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap();
-        let (status, body) = send(&self.app, request).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        body["sections"].as_array().unwrap().clone()
-    }
 }
 
 /// The section of `kind`, which must be there.
@@ -226,33 +215,19 @@ async fn favorites_count_too() {
 }
 
 #[tokio::test]
-async fn what_others_play_shows_only_once_two_of_them_have() {
+async fn what_others_play_is_never_suggested() {
     let server = server().await;
     let db = &server.state.db;
     let band = artist(db, "Someone", None).await;
     let (_, track) = album(db, band, "Their Album", "2001").await;
-    let sam = account(db, "sam").await;
-    played(db, sam, track).await;
+    for name in ["sam", "kim", "lee"] {
+        let other = account(db, name).await;
+        played(db, other, track).await;
+    }
 
-    assert!(
-        server.sections().await.is_empty(),
-        "one listener could be named"
-    );
-
-    let kim = account(db, "kim").await;
-    played(db, kim, track).await;
-    let sections = server.sections().await;
-    assert_eq!(sections[0]["kind"], "others_playing");
-    assert_eq!(titles(&sections[0]), ["Their Album"]);
-
-    // Not suggested to those who play it already.
-    crate::support::sign_in(db, sam, "sam", "x").await;
-    let for_sam = server.sections_for("sam").await;
-    assert!(
-        for_sam
-            .iter()
-            .all(|section| section["kind"] != "others_playing")
-    );
+    // Each account's listening is its own: however many others play an
+    // album, it tells nobody else anything.
+    assert!(server.sections().await.is_empty());
 }
 
 async fn mount_listenbrainz(server: &MockServer, ok: bool) {

@@ -33,11 +33,6 @@ const PLAYS_SINCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 const HALF_LIFE_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 /// A favorite counts as this many plays today.
 const FAVORITE_WEIGHT: f64 = 3.0;
-/// What others play counts for the last month.
-const OTHERS_SINCE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// An album shows as what others play only once this many other people
-/// have played it, so it never shows what one particular person plays.
-const FEWEST_OTHER_LISTENERS: i64 = 2;
 /// How many of someone's artists recommendations start from.
 const SEED_ARTISTS: u32 = 5;
 /// How many artists like each are looked at, and albums of each.
@@ -84,8 +79,8 @@ pub struct ArtistSuggestion {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Section {
-    /// `jump_back_in`, `new_releases`, `your_artists`, `others_playing`,
-    /// `similar_artists` or `artists_to_try`.
+    /// `jump_back_in`, `new_releases`, `your_artists`, `similar_artists`
+    /// or `artists_to_try`.
     pub kind: &'static str,
     pub title: String,
     pub albums: Vec<Suggestion>,
@@ -225,31 +220,6 @@ async fn more_from(
             }
         }
     }
-    catalog_albums(db, &ids).await
-}
-
-/// Albums other people here have played lately and `account` has not.
-async fn others_playing(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Suggestion>> {
-    let since = unix_ms() - OTHERS_SINCE.as_millis() as i64;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT at.album_id
-         FROM play p JOIN album_track at ON at.track_id = p.track_id
-         WHERE p.account_id <> ?1 AND p.played_at > ?2
-           AND NOT EXISTS (
-               SELECT 1 FROM album_track mine JOIN play p2 ON p2.track_id = mine.track_id
-               WHERE mine.album_id = at.album_id AND p2.account_id = ?1
-           )
-         GROUP BY at.album_id
-         HAVING COUNT(DISTINCT p.account_id) >= ?3
-         ORDER BY COUNT(DISTINCT p.account_id) DESC, COUNT(*) DESC
-         LIMIT ?4",
-    )
-    .bind(account)
-    .bind(since)
-    .bind(FEWEST_OTHER_LISTENERS)
-    .bind(SECTION_SIZE as i64)
-    .fetch_all(db)
-    .await?;
     catalog_albums(db, &ids).await
 }
 
@@ -465,11 +435,6 @@ pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommend
             "your_artists",
             "More from artists you play",
             more_from(db, account, &seeds).await?,
-        ),
-        Section::of_albums(
-            "others_playing",
-            "Others here are playing",
-            others_playing(db, account).await?,
         ),
     ];
     let skip: HashSet<Uuid> = seeds.iter().filter_map(|seed| seed.mb_artist_id).collect();

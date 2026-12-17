@@ -312,7 +312,7 @@ frames, `X-Modulo-Levels-Partial: true`, `Cache-Control: no-store` and no
 
 `GET /recommendations` returns nonempty `sections` with `kind`, `title`
 and `albums`. Kinds include `jump_back_in`, `new_releases`, `your_artists`,
-`others_playing`, `similar_artists` and `artists_to_try`. The last adds
+`similar_artists` and `artists_to_try`. The last adds
 `artists` with `musicbrainz_id`, `name` and `catalog_id`. Albums include
 available catalog and MusicBrainz IDs and the release date for new releases.
 

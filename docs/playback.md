@@ -106,10 +106,20 @@ saved renditions.
 
 ### Installed apps
 
-media_kit uses libmpv. Windows, macOS, Android and iOS bundle it.
-On Linux install `libmpv-dev mpv` and see [platform checks](platform-checks.md#linux).
-The Linux runner loads `libgcc_s` before Flutter to avoid unwinder
-conflicts with LuaJIT in system libmpv builds.
+media_kit uses libmpv. Windows, macOS, Android and iOS bundle it. On
+Linux media_kit uses the system's, so the release brings its own in
+`lib/libmpv.so.2`, built by [`ci/libmpv-linux.sh`](../ci/libmpv-linux.sh):
+mpv with FFmpeg cut down to audio decoders, demuxers and plain HTTP (it
+reads from the local proxy below), and its other libraries linked in. It needs nothing beyond what the app does
+(glibc 2.34, libstdc++ and GTK 3's libraries) but PulseAudio's and ALSA's
+client libraries. The app passes its
+path to media_kit; `LIBMPV_LIBRARY_PATH` overrides it, and a build without
+it, such as `flutter run`, uses the system's.
+
+If libmpv fails to load, the app still opens. Anything asked to play
+waits, paused, and the player says libmpv did not load and why, such as a
+missing library. The Linux runner loads `libgcc_s` before Flutter to avoid
+unwinder conflicts with LuaJIT in system libmpv builds.
 
 The [local proxy](../app/lib/playback/stream_proxy.dart) reuses server
 connections across libmpv seeks. It binds to loopback at a random path

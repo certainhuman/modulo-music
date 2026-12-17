@@ -8,6 +8,7 @@ import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/playback_engine.dart';
 import 'package:modulo/playback/radio.dart';
+import 'package:modulo/playback/unavailable_engine.dart';
 import 'package:modulo/server/models.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
@@ -51,20 +52,14 @@ void main() {
   /// Lets stream events from the engine reach the controller.
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
-  setUp(() async {
-    engine = FakeEngine();
-    // Signed in with the token the requests below carry.
-    server = FakeServer()..sessions['abc123'] = 'admin';
-    system = FakeSystemMediaSession();
-    offline = MemoryOfflineStore();
-    // Autoplay off: on, its songs follow whatever plays.
-    SharedPreferences.setMockInitialValues({'autoplay': false});
+  /// Starts playback afresh, playing with [playWith].
+  Future<void> start(PlaybackEngine playWith) async {
     final preferences = await SharedPreferences.getInstance();
     container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(preferences),
         clockProvider.overrideWithValue(() => now),
-        playbackEngineProvider.overrideWithValue(engine),
+        playbackEngineProvider.overrideWithValue(playWith),
         systemMediaSessionProvider.overrideWithValue(system),
         offlineStoreProvider.overrideWithValue(offline),
         serverUrlProvider.overrideWithBuild(
@@ -85,6 +80,17 @@ void main() {
     await container.read(sessionProvider.future);
     // Create the controller so it is listening before anything plays.
     container.listen(playbackProvider, (_, _) {});
+  }
+
+  setUp(() async {
+    engine = FakeEngine();
+    // Signed in with the token the requests below carry.
+    server = FakeServer()..sessions['abc123'] = 'admin';
+    system = FakeSystemMediaSession();
+    offline = MemoryOfflineStore();
+    // Autoplay off: on, its songs follow whatever plays.
+    SharedPreferences.setMockInitialValues({'autoplay': false});
+    await start(engine);
   });
 
   test('starts idle', () {
@@ -493,6 +499,47 @@ void main() {
       engine.reportError('stream unavailable');
       await settle();
       expect(state().error, 'stream unavailable');
+    });
+  });
+
+  group('without libmpv', () {
+    const why =
+        'libmpv, which plays sound, did not load (libpulse.so.0: cannot '
+        'open shared object file).';
+
+    test('an album played waits paused at its first track, saying why; '
+        'Play says so again', () async {
+      await start(UnavailableEngine(why));
+      await controller().playAlbum(_album, startTrackId: 'a');
+      await settle();
+      expect(state().playing, isFalse);
+      expect(state().index, 0);
+      expect(state().notice, 'Could not play: $why');
+
+      await controller().resume();
+      await settle();
+      expect(state().playing, isFalse);
+      expect(state().notice, 'Could not play: $why');
+    });
+
+    test('says what was missing as libmpv loaded', () {
+      expect(
+        UnavailableEngine.reasonFor(
+          ArgumentError(
+            "Failed to load dynamic library '/opt/modulo/lib/libmpv.so.2': "
+            'libpulse.so.0: cannot open shared object file: No such file or '
+            'directory',
+          ),
+        ),
+        'libmpv, which plays sound, did not load (libpulse.so.0: cannot '
+        'open shared object file: No such file or directory).',
+      );
+      expect(
+        UnavailableEngine.reasonFor(
+          Exception('Cannot find libmpv at the usual places.'),
+        ),
+        'libmpv, which plays sound, did not load.',
+      );
     });
   });
 

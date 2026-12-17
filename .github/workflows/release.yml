@@ -152,8 +152,9 @@ jobs:
   linux:
     name: Linux app
     needs: check
-    # WSL's Ubuntu 24.04 decides the oldest Linux the app runs on. Its build
-    # tools and libraries are installed by ci/pc-runner/setup-wsl.sh.
+    # Its build tools and libraries are installed by
+    # ci/pc-runner/setup-wsl.sh. The app brings its own libmpv, built in a
+    # container by ci/libmpv-linux.sh and kept between releases.
     runs-on: modulo-pc-wsl
     timeout-minutes: 60
     env:
@@ -178,6 +179,8 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter build linux --release \
             --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          bash ../ci/libmpv-linux.sh build/linux/x64/release/bundle
+          bash ../ci/check-linux-bundle.sh build/linux/x64/release/bundle
           mkdir -p ../dist
           tar -czf "../dist/Modulo-$VERSION-linux-x64.tar.gz" \
             -C build/linux/x64/release --transform "s,^bundle,modulo-$VERSION," bundle

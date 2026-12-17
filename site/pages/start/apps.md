@@ -31,17 +31,12 @@ In an installed app, enter the address your administrator gave you, select
 
 === "Linux"
 
-    1. On Ubuntu or Debian, install libmpv with the following command.
+    Runs on distributions from 2022 on, such as Ubuntu 22.04, Debian 12,
+    Fedora and Arch, with a desktop that has GTK 3. Nothing else to install.
 
-        ```bash
-        sudo apt install libmpv-dev mpv
-        ```
-
-        Modulo also needs GTK 3 and libsecret, which most desktops have.
-
-    2. Download `Modulo-<version>-linux-x64.tar.gz`, unpack it, and run
+    1. Download `Modulo-<version>-linux-x64.tar.gz`, unpack it, and run
        `modulo-<version>/modulo`.
-    3. Optional — run `./install.sh` from the extracted folder to add Modulo
+    2. Optional — run `./install.sh` from the extracted folder to add Modulo
        to your application menu. Run it again if you move the folder.
 
 === "Android"

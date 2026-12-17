@@ -44,6 +44,13 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_options(${TARGET} PRIVATE -Wall -Werror)
   target_compile_options(${TARGET} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-O3>")
   target_compile_definitions(${TARGET} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:NDEBUG>")
+  # GLib as old as RHEL 9's, so that what is built on a newer system runs
+  # there too: GLib 2.80's headers otherwise have GObject types call
+  # functions older GLibs don't have. ci/check-linux-bundle.sh starts the
+  # release on AlmaLinux 9 to hold it to that.
+  target_compile_definitions(${TARGET} PRIVATE
+    GLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_68
+    GLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_68)
 endfunction()
 
 # Flutter library and tool build rules.

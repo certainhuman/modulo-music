@@ -54,7 +54,7 @@ flutter test integration_test -d emulator-5554 --dart-define=MODULO_TEST_SERVER=
 On Ubuntu 24.04 install the build dependencies.
 
 ```bash
-sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libsecret-1-dev
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
 ```
 
 Use Linux builds of Rust and Flutter, including inside WSL. Run in a

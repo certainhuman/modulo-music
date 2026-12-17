@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:modulo/app.dart';
 import 'package:modulo/logging/start_logging.dart';
+import 'package:modulo/playback/playback_controller.dart';
+import 'package:modulo/playback/unavailable_engine.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/startup/startup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,7 +16,8 @@ Future<void> main(List<String> arguments) async {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await drawBehindSystemBars();
   }
-  MediaKit.ensureInitialized();
+  // Why it can't play, if libmpv did not load: the app opens and says so.
+  final cannotPlay = startAudio();
   final preferences = await SharedPreferences.getInstance();
   // What the app needs from the device, or the browser, it runs on.
   final platform = await platformOverrides(preferences);
@@ -28,6 +30,12 @@ Future<void> main(List<String> arguments) async {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(preferences),
         ...platform,
+        if (cannotPlay != null)
+          playbackEngineProvider.overrideWith((ref) {
+            final engine = UnavailableEngine(cannotPlay);
+            ref.onDispose(engine.dispose);
+            return engine;
+          }),
       ],
       child: const ModuloApp(),
     ),

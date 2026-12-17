@@ -35,10 +35,9 @@ ditto -xk Modulo-*-macos.zip /Applications
 open /Applications/Modulo.app
 ```
 
-**Linux x64** · Ubuntu or Debian
+**Linux x64**
 
 ```sh
-sudo apt install libmpv-dev mpv
 tar -xzf Modulo-*-linux-x64.tar.gz && ./modulo-*/modulo
 ```
 

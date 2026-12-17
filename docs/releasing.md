@@ -12,7 +12,7 @@ server and the Apple apps.
 | `modulo-server-<version>-arm64.tar.gz` | ARM64 Docker archive with the web app. Required for public releases. |
 | `Modulo-<version>-android-arm64.apk` | Android for 64-bit ARM devices. |
 | `Modulo-<version>-android-arm32.apk` | Android for 32-bit ARM devices. |
-| `Modulo-<version>-linux-x64.tar.gz` | Linux bundle and launcher script. |
+| `Modulo-<version>-linux-x64.tar.gz` | Linux bundle with its own libmpv, and launcher script. |
 | `Modulo-<version>-windows-x64.zip` | Windows bundle with `modulo.exe`. |
 | `Modulo-<version>-ios.ipa` | Optional unsigned iOS app for SideStore. |
 | `Modulo-<version>-macos.zip` | Optional ad hoc signed universal macOS app. |
@@ -102,6 +102,26 @@ The app runs outside App Sandbox to preserve access to local data across
 ad hoc signature changes. Data lives under
 `~/Library/Application Support/com.modulomusic.modulo`. Keychain can
 prompt again after an update. Generate Apple icons with `app/tool/make_icons.py`.
+
+## libmpv for Linux
+
+media_kit leaves libmpv to the system on Linux, so the Linux job builds
+one with [`ci/libmpv-linux.sh`](../ci/libmpv-linux.sh) and puts it in the
+bundle with its licenses. [`build.sh`](../ci/libmpv-linux/build.sh) runs in
+an AlmaLinux 9 container, for glibc 2.34, and pins every source by version
+and SHA-256 or commit: mpv, FFmpeg configured for audio only, libplacebo
+and libass. It fails if the library links to more than GTK 3's
+libraries, libstdc++ and the sound system's, needs a newer glibc, or
+doesn't play the files in `fixtures/audio`. The release PC keeps each
+build in `~/.cache/modulo-release/libmpv` until the script changes. To
+update a source, change its version and its hash or commit.
+
+[`check-linux-bundle.sh`](../ci/check-linux-bundle.sh) then holds the
+bundle to RHEL 9, the oldest system it is said to run on. It fails the job
+if any file needs a glibc newer than 2.34 or a libstdc++ newer than GCC
+11's, or if the app doesn't start in an AlmaLinux 9 container with GTK 3
+and no mpv, loading its own libmpv. The app is built against GLib 2.68
+(`app/linux/CMakeLists.txt`) for the same reason.
 
 ## The server image on ghcr.io
 

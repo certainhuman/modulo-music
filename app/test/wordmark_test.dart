@@ -1,8 +1,10 @@
 // The app's name, centered on its letters to sit beside the window's
 // buttons: the middle of what its letters reach, from the baseline to the
 // tops of the d and the l, is the middle of its box, to within the half
-// pixel the baseline is rounded by, at any size and text size. Drawn in
-// Figtree, as the app draws it, and measured from the pixels.
+// pixel the baseline is rounded by and the little the round letters dip
+// below it, at any size and text size. Drawn in Figtree, as the app draws
+// it, and measured from the pixels, which differ a little from one
+// system's font rendering to another's.
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -81,11 +83,11 @@ void main() {
         box: box,
         scale: scale,
       );
-      // The baseline is drawn on a whole pixel, and the o and the u dip a
-      // little below it.
-      expect((top + bottom) / 2, closeTo(box / 2, 0.6));
-      // As high as it takes them to be.
       final drawn = size * scale;
+      // The baseline is drawn on a whole pixel, and the o and the u dip a
+      // little below it, the more the larger they are drawn.
+      expect((top + bottom) / 2, closeTo(box / 2, 0.5 + 0.01 * drawn));
+      // As high as it takes them to be.
       expect(
         bottom - top,
         closeTo(Wordmark.lettersHeight * drawn, 0.03 * drawn),

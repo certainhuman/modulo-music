@@ -146,10 +146,29 @@ briefly use the previous track's level.
 | Platform | Integration |
 |---|---|
 | Windows | System Media Transport Controls through the Rust bridge. |
-| Android | audio_service foreground service for background playback. |
+| Android | audio_service foreground service for background playback. See [in the background](#in-the-background). |
 | iOS | audio_service, playback audio session and background mode for lock screen and Control Center. |
 | macOS and Linux | audio_service with Now Playing or MPRIS. |
 | Browser | Media Session when supported. |
 
 Mobile playback pauses for calls and headphone disconnection. Playback
 can continue if system controls fail to initialize.
+
+### In the background
+
+On Android the playback service stays in the foreground while music is
+paused, so the notification and other devices can start it again. It
+holds a wake lock, which keeps the phone awake with the screen off, only
+while music plays; the app releases it 5 seconds after playback pauses or
+stops, which passes over the gap between songs. When the queue runs out,
+the app reopens libmpv's audio output, which otherwise stays started with
+nothing to play and keeps Android's audio wake lock. Swiping the app away
+from Recents while paused stops playback and the service.
+
+While the app is out of sight, or paused, it stops asking the engine
+where the sound is 20 times a second for the seek bar, lyrics and
+visualizer. Out of sight it also stops reading the network's addresses
+every 3 seconds while offline. The server is still checked on the usual
+schedule. On a phone with the screen off and nothing playing for 2
+seconds, the devices channel closes
+([platform limits](devices.md#platform-limits)).

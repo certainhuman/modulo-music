@@ -27,9 +27,8 @@ class ServerTime {
   final Ref _ref;
   final _clock = ServerClock();
 
-  /// Compares the clocks again now and then, and how often it has.
+  /// Compares the clocks again now and then.
   Timer? _beat;
-  int _beats = 0;
 
   /// The next comparison of the clocks on connecting.
   Timer? _next;
@@ -58,20 +57,32 @@ class ServerTime {
   /// [clockEvery] while in a listen party, or [clockEveryAlone] otherwise.
   void start() {
     _next?.cancel();
-    _beat?.cancel();
-    _beats = 0;
     _send();
-    _beat = Timer.periodic(clockEvery, (_) {
-      final often = clockEveryAlone.inMicroseconds ~/ clockEvery.inMicroseconds;
-      if (_ref.read(partyProvider).party != null || ++_beats % often == 0) {
-        _send();
-      }
-    });
+    _beatAgain();
+  }
+
+  /// Compares them as often as being in a listen party, or not, calls for:
+  /// a timer that goes off only when they are compared, rather than every
+  /// [clockEvery] to see whether they are to be.
+  void _beatAgain() {
+    _beat?.cancel();
+    final inParty = _ref.read(partyProvider).party != null;
+    _beat = Timer.periodic(
+      inParty ? clockEvery : clockEveryAlone,
+      (_) => _send(),
+    );
+  }
+
+  /// Joined or left a listen party: compared as often as that calls for,
+  /// while they are compared at all. Told by [PlaybackSync].
+  void partyChanged() {
+    if (_beat?.isActive ?? false) _beatAgain();
   }
 
   /// Stops comparing them, the channel having closed.
   void stop() {
     _beat?.cancel();
+    _beat = null;
     _next?.cancel();
   }
 

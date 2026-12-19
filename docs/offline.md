@@ -62,6 +62,7 @@ the playback queue. Otherwise the app restores it paused on startup.
 ## Reconnect
 
 The app retries after 2, 5, 10 and 30 seconds, then once a minute. It
-also retries when it returns to the foreground or you choose **Try again**.
+also retries when it returns to the foreground, when the device's network
+changes while the app is in sight, or when you choose **Try again**.
 On reconnection it refreshes the current view and sends pending changes.
 If the session is no longer valid, the app signs out.

@@ -26,6 +26,7 @@ import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/social/party.dart';
 import 'package:modulo/social/party_player.dart';
 import 'package:modulo/social/in_step.dart' show hear;
+import 'package:modulo/system/app_shown.dart';
 import 'package:modulo/system/precise_clock.dart';
 import 'package:modulo/system/system_media_session.dart';
 
@@ -301,9 +302,19 @@ final playbackEngineProvider = Provider<PlaybackEngine>((ref) {
 /// plays, which lags the sound, only counts where it tells of a jump:
 /// what is shown keeps to what is heard. While the app controls another
 /// device, it is that device's, worked out from what it last said.
+///
+/// Only what is on screen moves with it, so while the app is out of sight
+/// it says where playback is once and then nothing until it is back: a
+/// phone playing in a pocket is not asked many times a second.
 final playbackPositionProvider = StreamProvider<Duration>((ref) {
   final remote = ref.watch(playbackProvider.select((state) => state.remote));
   final heard = ref.read(heardSoundProvider)..last = null;
+  if (!ref.watch(appShownProvider)) {
+    return Stream.value(
+      remote?.positionAt(ref.read(clockProvider)()) ??
+          ref.read(playbackProvider.notifier).localPosition,
+    );
+  }
   if (remote != null) {
     return _positionOf(remote, ref.watch(clockProvider));
   }
@@ -317,6 +328,7 @@ final playbackPositionProvider = StreamProvider<Duration>((ref) {
   return _soundOf(
     engine,
     first: ref.read(playbackProvider.notifier).localPosition,
+    playing: ref.read(localPlayerProvider).playing,
     steady: ref.watch(steadyClockProvider),
     heard: heard,
   );
@@ -341,14 +353,17 @@ const _hearEvery = Duration(milliseconds: 50);
 const _jumpBeyond = Duration(milliseconds: 150);
 
 /// [engine]'s position from [first] on: what it says, and where it can,
-/// where its sound is heard to be exactly, every [_hearEvery].
+/// where its sound is heard to be exactly, every [_hearEvery] while it
+/// plays, [playing] at first. Paused, nothing is asked.
 Stream<Duration> _soundOf(
   PlaybackEngine engine, {
   required Duration first,
+  required bool playing,
   required Duration Function() steady,
   required HeardSound heard,
 }) {
   StreamSubscription<Duration>? said;
+  StreamSubscription<bool>? plays;
   Timer? asking;
   var waiting = false;
   late final StreamController<Duration> out;
@@ -393,11 +408,25 @@ Stream<Duration> _soundOf(
         }
         out.add(position);
       }, onError: out.addError);
-      asking = Timer.periodic(_hearEvery, (_) => unawaited(ask()));
+      void askWhile(bool playing) {
+        if (playing == (asking != null)) return;
+        if (playing) {
+          asking = Timer.periodic(_hearEvery, (_) => unawaited(ask()));
+        } else {
+          asking?.cancel();
+          asking = null;
+          // As the next ask would find: its sound has stopped.
+          heard.last = null;
+        }
+      }
+
+      plays = engine.playing.listen(askWhile);
+      askWhile(playing);
     },
     onCancel: () async {
       asking?.cancel();
       heard.last = null;
+      await plays?.cancel();
       await said?.cancel();
     },
   );
@@ -411,7 +440,8 @@ Stream<Duration> _positionOf(
   yield remote.positionAt(clock());
   if (!remote.playing) return;
   // As often as the engine here says where it is, so that what moves with
-  // it moves as smoothly: every quarter second, the seek bar stepped.
+  // it moves as smoothly: every quarter second, the seek bar stepped. Only
+  // while the app is in sight (see [playbackPositionProvider]).
   yield* Stream.periodic(
     const Duration(milliseconds: 50),
     (_) => remote.positionAt(clock()),

@@ -15,14 +15,22 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // Whether music the account's other devices send here can start, out
-        // of sight too: see Presence.
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "modulo/background")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "canPlay" -> result.success(presence.canPlay)
-                    else -> result.notImplemented()
+        // of sight too, and whether the screen is on: see Presence. And
+        // what plays having changed, for SleepWhilePaused.
+        val background = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "modulo/background")
+        background.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canPlay" -> result.success(presence.canPlay)
+                "screenOn" -> result.success(presence.screenOn)
+                "playbackChanged" -> {
+                    SleepWhilePaused.follow(applicationContext)
+                    result.success(null)
                 }
+                else -> result.notImplemented()
             }
+        }
+        // The engine outlives this activity, and the channel with it.
+        presence.onScreen = { on -> background.invokeMethod("screen", on) }
         // What the phone says about itself, so it can sign in to the server
         // under the name its owner knows it by. The app picks the name.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "modulo/device")

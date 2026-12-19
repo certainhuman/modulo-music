@@ -27,8 +27,10 @@ Rename a device under **Settings → This device → Device name**.
 
 ## If a device doesn't respond
 
-Open Modulo on the destination device. Android may suspend an idle app,
-and mobile browsers may suspend background tabs. If a browser blocks
+Open Modulo on the destination device, or turn its screen on. To save
+battery, an Android phone with its screen off and nothing playing
+disconnects until its screen comes on, and Android may suspend an idle
+app. Mobile browsers may suspend background tabs. If a browser blocks
 playback, interact with the tab first.
 
 Remote control requires a connection to the server. If the other device

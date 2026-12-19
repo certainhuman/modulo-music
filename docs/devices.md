@@ -46,8 +46,14 @@ session active.
 
 - Android can receive playback in the background while the media
   notification is active for playing or paused music. Otherwise Android
-  may suspend Modulo. Swiping it away stops the app. The app drops commands
-  delayed more than 15 seconds, allowing extra time for large queues.
+  may suspend Modulo. With the screen off and nothing playing, outside a
+  listen party, the app disconnects so the phone can sleep, as the
+  server's pings would wake it every 25 seconds. Other devices then show
+  it as offline with what it last played, which they can still play
+  themselves. It reconnects when the screen comes on or music plays, from
+  the notification say. Swiping the app away while paused stops it; while
+  playing, it plays on. The app drops commands delayed more than 15
+  seconds, allowing extra time for large queues.
 - A background mobile browser can appear **Asleep**. Open the tab to
   receive playback. A desktop browser may also require interaction first.
 - Desktop apps can play while minimized. All remote actions require a
@@ -75,7 +81,8 @@ signs out, disconnects for a minute or the server restarts. Each participant
 needs audio the server can stream.
 
 Clients estimate their clock offset from the server and account for output
-delay when comparing playback positions. Small differences trigger a speed
+delay when comparing playback positions. They compare clocks every 5
+seconds in a party and once a minute otherwise. Small differences trigger a speed
 adjustment of up to 1%. Larger differences, such as a host seek, trigger a
 seek to the projected host position. Timing depends on network and output
 latency and the precision of each player's reports.

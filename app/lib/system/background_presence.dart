@@ -18,17 +18,40 @@ import 'package:modulo/logging/log.dart';
 abstract interface class BackgroundPresence {
   /// Whether music sent here now, out of sight, can start.
   Future<bool> canPlayHidden();
+
+  /// Whether the screen is on, now and as it changes, where the app lets
+  /// go of the server while it is off and nothing plays here, so that a
+  /// phone can sleep (see `atRestProvider`); `null` elsewhere.
+  Stream<bool>? screenOn();
 }
 
 /// For Android: what Presence.kt says.
 class AndroidPresence implements BackgroundPresence {
-  const AndroidPresence();
+  AndroidPresence();
 
   static const _channel = MethodChannel('modulo/background');
 
   @override
   Future<bool> canPlayHidden() async =>
       await _call<bool>('canPlay', null) ?? false;
+
+  @override
+  Stream<bool> screenOn() async* {
+    final changes = StreamController<bool>();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'screen' && call.arguments is bool) {
+        changes.add(call.arguments as bool);
+      }
+    });
+    try {
+      // On until it says otherwise, as the app starts on screen.
+      yield await _call<bool>('screenOn', null) ?? true;
+      yield* changes.stream;
+    } finally {
+      _channel.setMethodCallHandler(null);
+      await changes.close();
+    }
+  }
 
   static Future<T?> _call<T>(String method, Object? argument) async {
     try {
@@ -51,6 +74,9 @@ class FixedPresence implements BackgroundPresence {
 
   @override
   Future<bool> canPlayHidden() async => playsHidden;
+
+  @override
+  Stream<bool>? screenOn() => null;
 }
 
 final backgroundPresenceProvider = Provider<BackgroundPresence>(
@@ -58,7 +84,7 @@ final backgroundPresenceProvider = Provider<BackgroundPresence>(
     // On the web this is the browser's platform: a phone's sleeps.
     TargetPlatform.android ||
     TargetPlatform.iOS when kIsWeb => const FixedPresence(playsHidden: false),
-    TargetPlatform.android => const AndroidPresence(),
+    TargetPlatform.android => AndroidPresence(),
     TargetPlatform.iOS => const FixedPresence(playsHidden: false),
     _ => const FixedPresence(playsHidden: true),
   },

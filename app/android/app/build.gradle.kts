@@ -71,3 +71,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // To follow audio_service's media session (see SleepWhilePaused): the
+    // version the plugin itself brings in.
+    implementation("androidx.media:media:1.7.0")
+}

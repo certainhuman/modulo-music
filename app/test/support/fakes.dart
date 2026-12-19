@@ -3957,6 +3957,10 @@ class FakeEngine implements PlaybackEngine {
 
   void reportPosition(Duration position) => _position.add(position);
 
+  /// Says it plays, or not, by itself, as libmpv does for a moment between
+  /// one song and the next.
+  void reportPlaying(bool playing) => _playing.add(playing);
+
   void reportDuration(Duration duration) => _duration.add(duration);
 
   void reportError(String message) => _errors.add(message);
@@ -4473,8 +4477,15 @@ class FakePresence implements BackgroundPresence {
   /// Whether music sent here out of sight can start: as on a desktop.
   bool playsHidden = true;
 
+  /// Says when the screen goes on and off, as on Android, given before the
+  /// app starts; without it, as on a desktop, the device is never at rest.
+  StreamController<bool>? screen;
+
   @override
   Future<bool> canPlayHidden() async => playsHidden;
+
+  @override
+  Stream<bool>? screenOn() => screen?.stream;
 }
 
 /// A track as devices tell each other of it, for [fakePlayerState].

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+
 import 'package:media_kit/media_kit.dart';
 import 'package:modulo/logging/launch_log.dart';
 import 'package:modulo/playback/playback_engine.dart';
@@ -46,6 +49,12 @@ class MediaKitEngine implements PlaybackEngine {
       // which [_onOutput] hears of, and pauses.
       unawaited(mpv.setProperty('audio-fallback-to-null', 'yes'));
       unawaited(mpv.observe('current-ao', _onOutput));
+      // At the end of the queue libmpv stops, paused, but on Android leaves
+      // its audio output started with nothing to play, and Android keeps
+      // the phone awake for it. Opened afresh, the output waits for sound.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(mpv.observe('eof-reached', _onEnd));
+      }
       // A small change of speed, to keep in step with another device, is
       // made by resampling, smoothly as the speed changes, rather than by
       // stretching the sound, which has to be set up afresh.
@@ -280,6 +289,12 @@ class MediaKitEngine implements PlaybackEngine {
 
   /// libmpv says which audio output it has, as it opens one: [output] is
   /// `null` for its stand-in that plays into nothing.
+  /// The end of the queue reached, or left (see where it is observed).
+  void _onEnd(String reached) {
+    if (reached != 'yes' || _disposed) return;
+    unawaited(_mpv?.command(['ao-reload']));
+  }
+
   void _onOutput(String output) {
     if (_disposed) return;
     final none = output == 'null' && !_silent;

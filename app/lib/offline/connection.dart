@@ -8,6 +8,7 @@ import 'package:modulo/offline/network_changes.dart';
 import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/server/server_api.dart';
 import 'package:modulo/server/server_providers.dart';
+import 'package:modulo/system/app_shown.dart';
 
 /// Whether the server answered the last time the app asked it for something
 /// it could otherwise serve from what is saved. While this is `false` the
@@ -59,17 +60,20 @@ final onlineProvider = NotifierProvider<Online, bool>(Online.new);
 /// Finds the server again after losing it, and catches up when it does.
 ///
 /// While offline it asks the server's health check after 2 seconds, then 5,
-/// 10, 30, and every 60 seconds from then on, and at once whenever the
-/// device's network changes, the app comes back to the foreground or
-/// [checkNow] is called. However the app comes back online, it then
-/// refreshes everything shown from the server and sends whatever waited in
-/// the [Outbox].
+/// 10, 30, and every 60 seconds from then on, and at once whenever the app
+/// comes back to the foreground, [checkNow] is called or, while the app is
+/// in sight, the device's network changes: what tells of that reads the
+/// network's addresses every few seconds, not worth doing out of sight.
+/// However the app comes back online, it then refreshes everything shown
+/// from the server and sends whatever waited in the [Outbox].
 class ConnectionMonitor {
   ConnectionMonitor(this._ref) {
-    _ref.listen<bool>(onlineProvider, (was, online) {
-      if (was == online) return;
-      online ? _cameBack() : _startLooking();
-    });
+    _ref
+      ..listen<bool>(onlineProvider, (was, online) {
+        if (was == online) return;
+        online ? _cameBack() : _startLooking();
+      })
+      ..listen<bool>(appShownProvider, (_, _) => _followNetwork());
     _lifecycle = AppLifecycleListener(onResume: _resumed);
     if (_ref.read(onlineProvider)) {
       unawaited(_ref.read(outboxProvider.notifier).send());
@@ -93,7 +97,8 @@ class ConnectionMonitor {
   int _looks = 0;
   bool _disposed = false;
 
-  /// What says the device's network changed, listened to while offline.
+  /// What says the device's network changed, listened to while offline
+  /// and in sight.
   StreamSubscription<void>? _network;
 
   /// The look under way, whoever asked for it.
@@ -109,6 +114,17 @@ class ConnectionMonitor {
   void _startLooking() {
     _looks = 0;
     _schedule();
+    _followNetwork();
+  }
+
+  void _followNetwork() {
+    if (_disposed ||
+        _ref.read(onlineProvider) ||
+        !_ref.read(appShownProvider)) {
+      unawaited(_network?.cancel());
+      _network = null;
+      return;
+    }
     _network ??= _ref.read(networkChangesProvider)().listen((_) {
       // A network the device has just joined may well reach the server:
       // look now, and from then on as often as when first offline.
@@ -156,8 +172,7 @@ class ConnectionMonitor {
 
   void _cameBack() {
     _timer?.cancel();
-    unawaited(_network?.cancel());
-    _network = null;
+    _followNetwork();
     // The session first: if the server no longer accepts this device, that
     // is what finds out, and signs it out.
     _ref

@@ -53,6 +53,10 @@ class PlaybackSync {
         partyProvider,
         (_, _) => _ref.read(partyFollowerProvider).check(),
       )
+      ..listen(
+        partyProvider.select((party) => party.party != null),
+        (_, _) => _time.partyChanged(),
+      )
       ..listen(playbackProvider, (_, _) => _playbackChanged())
       ..listen(volumeProvider, (_, _) => _playbackChanged());
     _positions = _ref
@@ -311,6 +315,10 @@ class PlaybackSync {
 
 /// Created while signed in, by the app's shell.
 final playbackSyncProvider = Provider<PlaybackSync>((ref) {
+  // Listened to, rather than only read, so that the channel is not paused
+  // and follows what it listens to as it changes: whether the app is
+  // online, or the device at rest.
+  ref.watch(devicesChannelProvider);
   final sync = PlaybackSync(ref);
   ref.onDispose(sync.dispose);
   return sync;

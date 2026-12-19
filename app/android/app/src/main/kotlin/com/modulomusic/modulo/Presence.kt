@@ -1,7 +1,12 @@
 package com.modulomusic.modulo
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
 import com.ryanheise.audioservice.AudioService
 
 /**
@@ -19,6 +24,34 @@ class Presence private constructor(private val context: Context) {
 
     val canPlay: Boolean
         get() = !hidden || audioInForeground()
+
+    /**
+     * Whether the screen is on. While it is off and nothing plays, the app
+     * lets go of the server, so that the phone can sleep: its pings would
+     * wake it every half minute.
+     */
+    val screenOn: Boolean
+        get() = context.getSystemService(PowerManager::class.java).isInteractive
+
+    /** Told each time the screen goes on or off, while the app runs. */
+    @Volatile var onScreen: ((Boolean) -> Unit)? = null
+
+    init {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                onScreen?.invoke(intent.action == Intent.ACTION_SCREEN_ON)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+    }
 
     /** Whether audio_service's service is in the foreground. */
     @Suppress("DEPRECATION")

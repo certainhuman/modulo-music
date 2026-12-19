@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/at_rest.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/devices/this_device.dart';
 import 'package:modulo/logging/log.dart';
@@ -38,13 +39,19 @@ class ChannelLost extends ChannelEvent {
 }
 
 /// The devices channel to the server: open while the app is signed in and
-/// online, and opened again after a while when the server cannot be
-/// reached, saying nothing. What comes over it is on [events]; [send] sends
-/// a frame while it is open.
+/// online, unless the device is at rest (see [atRestProvider]), and opened
+/// again after a while when the server cannot be reached, saying nothing.
+/// What comes over it is on [events]; [send] sends a frame while it is
+/// open.
 class DevicesChannel {
   DevicesChannel(this._ref) {
     _ref
       ..listen(onlineProvider, (_, _) => _reconsider())
+      ..listen(atRestProvider, (_, rest) {
+        // Back from rest, it is tried at once.
+        if (!rest) _attempts = 0;
+        _reconsider();
+      })
       ..listen(serverUrlProvider, (_, _) => restart());
     _lifecycle = AppLifecycleListener(
       onResume: () {
@@ -135,6 +142,7 @@ class DevicesChannel {
       !_disposed &&
       !_unsupported &&
       !_replaced &&
+      !_ref.read(atRestProvider) &&
       _ref.read(onlineProvider) &&
       _ref.read(sessionProvider).value != null;
 

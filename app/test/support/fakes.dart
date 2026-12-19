@@ -4001,6 +4001,7 @@ class FakeEngine implements PlaybackEngine {
     this.headers = headers;
     this.stored = stored;
     _current = startAt;
+    _ended = false;
     openedAt = at;
     _index.add(startAt);
     if (at > Duration.zero) _position.add(at);
@@ -4076,6 +4077,7 @@ class FakeEngine implements PlaybackEngine {
   Future<void> jump(int index) async {
     _letOut();
     calls.add('jump $index');
+    _ended = false;
     _index.add(_current = index);
     _playing.add(true);
     _soundAt(Duration.zero, playing: true);
@@ -4093,6 +4095,12 @@ class FakeEngine implements PlaybackEngine {
   Future<void> play() async {
     _letOut();
     calls.add('play');
+    if (_ended) {
+      _ended = false;
+      _index.add(_current = 0);
+      _position.add(Duration.zero);
+      _soundAt(Duration.zero, playing: false);
+    }
     _playing.add(true);
     _soundAt(_soundNow() ?? _soundFrom, playing: true);
   }
@@ -4107,6 +4115,7 @@ class FakeEngine implements PlaybackEngine {
   @override
   Future<void> seek(Duration position) async {
     calls.add('seek ${position.inMilliseconds}');
+    _ended = false;
     _position.add(position);
     _soundAt(position, playing: _soundSince != null);
   }
@@ -4155,6 +4164,7 @@ class FakeEngine implements PlaybackEngine {
   Future<void> next() async {
     _letOut();
     calls.add('next');
+    _ended = false;
     // From the last back to the first, when repeating them all.
     _current = repeat == Repeat.all && _current == queue.length - 1
         ? 0
@@ -4172,10 +4182,23 @@ class FakeEngine implements PlaybackEngine {
     _soundAt(Duration.zero, playing: _soundSince != null);
   }
 
+  /// Whether the last track played to its end, and nothing has moved since.
+  bool _ended = false;
+
+  /// The last track comes to its end: as libmpv does, the engine stops
+  /// there and says it no longer plays. Played again, it starts again from
+  /// the first track, as media_kit does.
+  void finishQueue() {
+    _ended = true;
+    _playing.add(false);
+    _soundAt(_soundNow() ?? _soundFrom, playing: false);
+  }
+
   @override
   Future<void> previous() async {
     _letOut();
     calls.add('previous');
+    _ended = false;
     _index.add(--_current);
   }
 
@@ -4206,6 +4229,7 @@ class FakeEngine implements PlaybackEngine {
   @override
   Future<void> stop() async {
     calls.add('stop');
+    _ended = false;
     queue = const [];
     _playing.add(false);
   }

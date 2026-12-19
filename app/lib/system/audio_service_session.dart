@@ -152,7 +152,9 @@ class AudioServiceSession implements SystemMediaSession {
   }
 
   /// Tells Android's side that what plays changed, so that the phone can
-  /// sleep while nothing does (SleepWhilePaused.kt).
+  /// sleep while nothing does (SleepWhilePaused.kt), and so that the
+  /// playback service, which may have started since, takes the Play and
+  /// Pause keys as such (MediaKeys.java).
   static Future<void> _playbackChanged() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -167,6 +169,11 @@ class AudioServiceSession implements SystemMediaSession {
 }
 
 /// Receives what the system asks for and passes it on as commands.
+///
+/// A headset's one button, and the play-pause key, come as [click], which
+/// plays or pauses as the session says it is. On Android the plugin would
+/// send the Play and Pause keys that way too, so that Pause on paused music
+/// played it: MediaKeys.java has them come as [play] and [pause].
 class _Handler extends service.BaseAudioHandler {
   _Handler(this._commands);
 

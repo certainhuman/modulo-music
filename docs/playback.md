@@ -154,6 +154,11 @@ briefly use the previous track's level.
 Mobile playback pauses for calls and headphone disconnection. Playback
 can continue if system controls fail to initialize.
 
+On Android the Play and Pause media keys, which Bluetooth headsets and
+cars send, only play or only pause. The play-pause key and a wired
+headset's button pause what plays and play what doesn't. Playing a queue
+that has run out starts it again from its first song; pausing it leaves it.
+
 ### In the background
 
 On Android the playback service stays in the foreground while music is

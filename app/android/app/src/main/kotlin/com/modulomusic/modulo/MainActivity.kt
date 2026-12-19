@@ -16,7 +16,7 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Whether music the account's other devices send here can start, out
         // of sight too, and whether the screen is on: see Presence. And
-        // what plays having changed, for SleepWhilePaused.
+        // what plays having changed, for SleepWhilePaused and MediaKeys.
         val background = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "modulo/background")
         background.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -24,6 +24,7 @@ class MainActivity : AudioServiceActivity() {
                 "screenOn" -> result.success(presence.screenOn)
                 "playbackChanged" -> {
                     SleepWhilePaused.follow(applicationContext)
+                    MediaKeys.follow()
                     result.success(null)
                 }
                 else -> result.notImplemented()

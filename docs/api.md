@@ -318,7 +318,9 @@ available catalog and MusicBrainz IDs and the release date for new releases.
 
 `POST /radio` requests a batch without adding songs to your library.
 `count` defaults to 25 (1–50). Optional `exclude` accepts up to 500
-catalog track or MusicBrainz recording UUIDs.
+catalog track or MusicBrainz recording UUIDs; other recordings of
+[the same songs](catalog.md#radio), by ISRC or by title, artist and
+length, are left out too.
 
 ```json
 {"seed":{"kind":"track","id":"12345678-1234-4123-8123-123456789abc"},"count":10,"exclude":[]}

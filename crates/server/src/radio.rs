@@ -64,6 +64,12 @@ const LIBRARY_EVERY: usize = 3;
 const WARMED: usize = 2;
 /// Recordings described per batch at most: two requests to ListenBrainz.
 const DESCRIBED_AT_MOST: usize = 50;
+/// Two recordings of one title by one artist, where an ISRC cannot tell,
+/// are one recording when their lengths are this close: editions round
+/// them differently.
+const SAME_LENGTH_WITHIN_MS: u64 = 1000;
+/// Recordings whose ISRCs are kept, at most, the oldest let go first.
+const KEPT_ISRCS: usize = 5000;
 
 /// What a station is built around.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -164,12 +170,20 @@ impl Reach {
 
 type Answers = HashMap<(Uuid, Reach), (Vec<RadioRecording>, Instant)>;
 
+/// Recordings' ISRCs, as ListenBrainz gave them: empty for one with none.
+#[derive(Default)]
+struct KeptIsrcs {
+    by_recording: HashMap<Uuid, Vec<String>>,
+    order: VecDeque<Uuid>,
+}
+
 /// Radio's memory of what ListenBrainz said.
 pub struct Radio {
     /// Changed on the Administration page; `None` while it is off.
     api: RwLock<Option<Arc<ListenBrainzApi>>>,
     answers: Mutex<Answers>,
     fresh_for: Duration,
+    isrcs: Mutex<KeptIsrcs>,
 }
 
 impl Radio {
@@ -180,6 +194,7 @@ impl Radio {
             api: RwLock::new(api.map(Arc::new)),
             answers: Mutex::new(HashMap::new()),
             fresh_for: ANSWERS_FRESH_FOR,
+            isrcs: Mutex::new(KeptIsrcs::default()),
         }
     }
 
@@ -276,12 +291,76 @@ impl Radio {
             return HashMap::new();
         }
         match api.recording_metadata(recordings).await {
-            Ok(described) => described,
+            Ok(described) => {
+                self.keep_isrcs(described.iter().map(|(id, metadata)| {
+                    (*id, metadata.recording.isrcs.clone().unwrap_or_default())
+                }));
+                described
+            }
             Err(error) => {
                 tracing::info!(%error, "could not ask ListenBrainz what radio's songs are");
                 HashMap::new()
             }
         }
+    }
+
+    fn keep_isrcs(&self, isrcs: impl IntoIterator<Item = (Uuid, Vec<String>)>) {
+        let mut kept = lock(&self.isrcs);
+        for (recording, isrcs) in isrcs {
+            if kept.by_recording.insert(recording, isrcs).is_none() {
+                kept.order.push_back(recording);
+            }
+        }
+        while kept.order.len() > KEPT_ISRCS {
+            if let Some(oldest) = kept.order.pop_front() {
+                kept.by_recording.remove(&oldest);
+            }
+        }
+    }
+
+    /// The ISRCs of `recordings`: as kept, or asked of ListenBrainz in one
+    /// request for every 25 not kept. Left out where ListenBrainz cannot be
+    /// asked; empty for those it knows none of.
+    async fn isrcs(&self, recordings: &[Uuid]) -> HashMap<Uuid, Vec<String>> {
+        let mut known = HashMap::new();
+        let mut unknown = Vec::new();
+        {
+            let kept = lock(&self.isrcs);
+            for recording in recordings {
+                match kept.by_recording.get(recording) {
+                    Some(isrcs) => {
+                        known.insert(*recording, isrcs.clone());
+                    }
+                    None => unknown.push(*recording),
+                }
+            }
+        }
+        let Some(api) = self.api() else {
+            return known;
+        };
+        if unknown.is_empty() {
+            return known;
+        }
+        match api.recording_metadata(&unknown).await {
+            Ok(described) => {
+                let found: Vec<(Uuid, Vec<String>)> = unknown
+                    .iter()
+                    .map(|recording| {
+                        let isrcs = described
+                            .get(recording)
+                            .and_then(|metadata| metadata.recording.isrcs.clone())
+                            .unwrap_or_default();
+                        (*recording, isrcs)
+                    })
+                    .collect();
+                self.keep_isrcs(found.iter().cloned());
+                known.extend(found);
+            }
+            Err(error) => {
+                tracing::info!(%error, "could not ask ListenBrainz for radio songs' ISRCs");
+            }
+        }
+        known
     }
 }
 
@@ -299,9 +378,143 @@ struct Candidate {
     choice: Choice,
     /// Whose it is: the artist's MusicBrainz ID, or catalog ID without one.
     artist: Uuid,
-    /// Lower-cased title and first artist's name: the same song on another
-    /// recording is the same song.
-    song: String,
+    song: Song,
+}
+
+/// A song as radio tells one from another: see [`Song::same_as`].
+#[derive(Debug, Clone, Default)]
+struct Song {
+    /// The catalog track, if it is one.
+    track: Option<Uuid>,
+    /// The MusicBrainz recording, if known.
+    recording: Option<Uuid>,
+    /// As it is shown.
+    title: String,
+    /// Its artists' MusicBrainz IDs, or catalog IDs for those without one.
+    artists: Vec<Uuid>,
+    length_ms: Option<u64>,
+}
+
+impl Song {
+    fn of_recording(recording: &Recording) -> Self {
+        Self {
+            track: None,
+            recording: Some(recording.id),
+            title: recording.title.clone(),
+            artists: recording
+                .artist_credit
+                .iter()
+                .map(|credit| credit.artist.id)
+                .collect(),
+            length_ms: recording.length,
+        }
+    }
+
+    /// The title as titles are compared.
+    fn title_key(&self) -> String {
+        self.title.trim().to_lowercase()
+    }
+
+    /// Whether `self` and `other` are one song: the same track or
+    /// recording; or, with the same title, recordings with an ISRC in
+    /// common. Where one has no ISRC, as a file from the music folder, the
+    /// same title, an artist in common and lengths within a second. So one
+    /// recording credited under another of its artist's names, or issued
+    /// again as another recording, is one song; but two songs of one name,
+    /// or a live take of one, are two.
+    fn same_as(&self, other: &Song, isrcs: &HashMap<Uuid, Vec<String>>) -> bool {
+        if (self.track.is_some() && self.track == other.track)
+            || (self.recording.is_some() && self.recording == other.recording)
+        {
+            return true;
+        }
+        if self.title_key() != other.title_key() {
+            return false;
+        }
+        let isrcs_of = |song: &Song| {
+            song.recording
+                .and_then(|recording| isrcs.get(&recording))
+                .filter(|isrcs| !isrcs.is_empty())
+        };
+        if let (Some(mine), Some(theirs)) = (isrcs_of(self), isrcs_of(other)) {
+            return mine.iter().any(|isrc| theirs.contains(isrc));
+        }
+        self.artists
+            .iter()
+            .any(|artist| other.artists.contains(artist))
+            && self
+                .length_ms
+                .zip(other.length_ms)
+                .is_some_and(|(mine, theirs)| mine.abs_diff(theirs) <= SAME_LENGTH_WITHIN_MS)
+    }
+}
+
+/// Songs queued, played or chosen already, by title, with the ISRCs of
+/// those that may be one song.
+#[derive(Debug, Default)]
+struct Heard {
+    by_title: HashMap<String, Vec<Song>>,
+    isrcs: HashMap<Uuid, Vec<String>>,
+}
+
+impl Heard {
+    fn new(songs: Vec<Song>, isrcs: HashMap<Uuid, Vec<String>>) -> Self {
+        let mut heard = Self {
+            by_title: HashMap::new(),
+            isrcs,
+        };
+        for song in songs {
+            heard.add(song);
+        }
+        heard
+    }
+
+    fn add(&mut self, song: Song) {
+        self.by_title
+            .entry(song.title_key())
+            .or_default()
+            .push(song);
+    }
+
+    fn has(&self, song: &Song) -> bool {
+        self.by_title
+            .get(&song.title_key())
+            .is_some_and(|songs| songs.iter().any(|other| other.same_as(song, &self.isrcs)))
+    }
+}
+
+/// The recordings whose ISRCs tell whether songs are one: those of a title
+/// that more than one song has, at least one of them a candidate. Songs
+/// of different titles are not compared, so most batches need none.
+fn needing_isrcs<'a>(heard: &'a [Song], candidates: impl Iterator<Item = &'a Song>) -> Vec<Uuid> {
+    #[derive(Default)]
+    struct OfTitle {
+        songs: HashSet<Uuid>,
+        candidate: bool,
+        recordings: HashSet<Uuid>,
+    }
+    let mut titles: HashMap<String, OfTitle> = HashMap::new();
+    let all = heard
+        .iter()
+        .map(|song| (song, false))
+        .chain(candidates.map(|song| (song, true)));
+    for (song, candidate) in all {
+        let Some(id) = song.track.or(song.recording) else {
+            continue;
+        };
+        let of_title = titles.entry(song.title_key()).or_default();
+        of_title.songs.insert(id);
+        of_title.candidate |= candidate;
+        of_title.recordings.extend(song.recording);
+    }
+    let mut wanted: Vec<Uuid> = titles
+        .into_values()
+        .filter(|of_title| of_title.candidate && of_title.songs.len() > 1)
+        .flat_map(|of_title| of_title.recordings)
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    wanted
 }
 
 #[derive(Debug, Clone)]
@@ -312,7 +525,8 @@ enum Choice {
 
 /// The next `count` songs of the station `seed` for `account`, leaving out
 /// `exclude` (catalog tracks or MusicBrainz recordings already queued or
-/// played) and what the account played in the last few hours.
+/// played) and what the account played in the last few hours, on any
+/// recording.
 pub async fn batch(
     state: &AppState,
     account: Uuid,
@@ -330,9 +544,15 @@ pub async fn batch(
     let reach = Reach::after(exclude.len());
     let mut exclude = exclude.clone();
     exclude.extend(played_lately(db, account).await?);
-    if let Seed::Track { id } | Seed::Recording { id } = seed {
-        exclude.insert(*id);
+    match seed {
+        Seed::Track { id } | Seed::Recording { id } => {
+            exclude.insert(*id);
+        }
+        Seed::Recent { ids } => exclude.extend(ids),
+        _ => {}
     }
+    // The same songs on other recordings, or credited otherwise, too.
+    let heard = songs_of(state, &exclude).await?;
 
     // ListenBrainz's songs, by artist, most listened to first.
     // Asked all at once: someone is waiting for the station to start.
@@ -443,17 +663,19 @@ pub async fn batch(
                 continue;
             }
             if let Some(track) = in_catalog.get(&song.recording_mbid) {
-                if exclude.contains(track) || !playable.contains_key(track) {
+                if exclude.contains(track) {
                     continue;
                 }
-                let (title, first_artist) = &playable[track];
-                if is_another_take(title, None) {
+                let Some(song) = playable.get(track) else {
+                    continue;
+                };
+                if is_another_take(&song.title, None) {
                     continue;
                 }
                 queue.push_back(Candidate {
                     choice: Choice::Track(*track),
                     artist: *artist,
-                    song: song_key(title, first_artist),
+                    song: song.clone(),
                 });
             } else if let Some(recording) = recordings.get(&song.recording_mbid) {
                 let release = recording.releases.first();
@@ -468,14 +690,10 @@ pub async fn batch(
                         catalog_id: albums.get(&group.id).copied(),
                     })
                 });
-                let first_artist = recording
-                    .artist_credit
-                    .first()
-                    .map_or("", |credit| credit.name.as_str());
                 queue.push_back(Candidate {
                     choice: Choice::Recording(recording.clone(), album),
                     artist: *artist,
-                    song: song_key(&recording.title, first_artist),
+                    song: Song::of_recording(recording),
                 });
             }
         }
@@ -507,9 +725,24 @@ pub async fn batch(
         }
     }
 
+    // Songs of one title may be one song: their ISRCs tell.
+    let candidates = from_listenbrainz
+        .iter()
+        .chain(&library_by_artist)
+        .flatten()
+        .map(|candidate| &candidate.song);
+    let isrcs = radio.isrcs(&needing_isrcs(&heard, candidates)).await;
+    let heard = Heard::new(heard, isrcs);
+
     let artists = from_listenbrainz.len() + library_by_artist.len();
     let per_artist = count.div_ceil(artists.max(1)).max(2);
-    let chosen = mix(from_listenbrainz, library_by_artist, count, per_artist);
+    let chosen = mix(
+        from_listenbrainz,
+        library_by_artist,
+        heard,
+        count,
+        per_artist,
+    );
     if chosen.is_empty() && listenbrainz_failed && !seeds.is_empty() && radio.api().is_some() {
         return Err(RadioError::Unavailable(
             "ListenBrainz, which radio asks for songs, could not be reached just now.".to_owned(),
@@ -554,15 +787,17 @@ pub async fn batch(
 
 /// Takes songs in turn from `listenbrainz` and, one in [`LIBRARY_EVERY`],
 /// from `library`, each a list per artist taken in turn: never the same
-/// artist twice running, at most `per_artist` of each, and each song once.
+/// artist twice running, at most `per_artist` of each, each song once, and
+/// none of `heard` (songs queued or played already).
 fn mix(
     mut listenbrainz: Vec<VecDeque<Candidate>>,
     mut library: Vec<VecDeque<Candidate>>,
+    heard: Heard,
     count: usize,
     per_artist: usize,
 ) -> Vec<Candidate> {
     let mut chosen: Vec<Candidate> = Vec::new();
-    let mut songs = HashSet::new();
+    let mut songs = heard;
     let mut tally: HashMap<Uuid, usize> = HashMap::new();
     let mut turns = [0usize; 2];
     while chosen.len() < count {
@@ -586,7 +821,7 @@ fn mix(
         let Some(candidate) = found else {
             break;
         };
-        songs.insert(candidate.song.clone());
+        songs.add(candidate.song.clone());
         *tally.entry(candidate.artist).or_default() += 1;
         chosen.push(candidate);
     }
@@ -602,7 +837,7 @@ fn take(
     last: Option<Uuid>,
     tally: &HashMap<Uuid, usize>,
     per_artist: usize,
-    songs: &HashSet<String>,
+    songs: &Heard,
 ) -> Option<Candidate> {
     for _ in 0..queues.len() {
         if queues.is_empty() {
@@ -611,7 +846,7 @@ fn take(
         let at = *turn % queues.len();
         *turn = at + 1;
         let queue = &mut queues[at];
-        while queue.front().is_some_and(|c| songs.contains(&c.song)) {
+        while queue.front().is_some_and(|c| songs.has(&c.song)) {
             queue.pop_front();
         }
         let Some(front) = queue.front() else {
@@ -883,12 +1118,27 @@ fn is_another_take(title: &str, release: Option<&str>) -> bool {
     })
 }
 
-fn song_key(title: &str, artist: &str) -> String {
-    format!(
-        "{}|{}",
-        title.trim().to_lowercase(),
-        artist.trim().to_lowercase()
-    )
+/// The songs `ids` are: catalog tracks, or MusicBrainz recordings in the
+/// catalog or found by searches and earlier batches.
+async fn songs_of(state: &AppState, ids: &HashSet<Uuid>) -> sqlx::Result<Vec<Song>> {
+    let ids: Vec<Uuid> = ids.iter().copied().collect();
+    let in_catalog = store::tracks_by_recording(&state.db, &ids).await?;
+    let mut tracks = ids.clone();
+    tracks.extend(in_catalog.values());
+    let mut songs: Vec<Song> = track_songs(&state.db, &tracks)
+        .await?
+        .into_values()
+        .collect();
+    let known: HashSet<Uuid> = songs.iter().filter_map(|song| song.track).collect();
+    for id in ids {
+        if known.contains(&id) || in_catalog.contains_key(&id) {
+            continue;
+        }
+        if let Some(recording) = state.listening.recording(id) {
+            songs.push(Song::of_recording(&recording));
+        }
+    }
+    Ok(songs)
 }
 
 /// The items of each list in turn: the first of each, then the second...
@@ -1005,20 +1255,19 @@ async fn catalog_artists_of(db: &SqlitePool, artists: &[Uuid]) -> sqlx::Result<V
     query.build_query_scalar().fetch_all(db).await
 }
 
-/// Which of `tracks` can be played, each with its title and first artist's
-/// name: those with audio, and, where the server can stream, those with a
-/// MusicBrainz recording to stream by.
+/// Which of `tracks` can be played, each as the song it is: those with
+/// audio, and, where the server can stream, those with a MusicBrainz
+/// recording to stream by.
 async fn playable_tracks(
     db: &SqlitePool,
     tracks: &[Uuid],
     streaming: bool,
-) -> sqlx::Result<HashMap<Uuid, (String, String)>> {
+) -> sqlx::Result<HashMap<Uuid, Song>> {
     if tracks.is_empty() {
         return Ok(HashMap::new());
     }
     let mut query = sqlx::QueryBuilder::new(
-        "SELECT t.id, t.title, COALESCE(c.credited_name, '') FROM track t
-         LEFT JOIN track_artist c ON c.track_id = t.id AND c.position = 0
+        "SELECT t.id FROM track t
          WHERE (EXISTS (SELECT 1 FROM rendition r WHERE r.track_id = t.id) OR (",
     );
     query.push_bind(streaming);
@@ -1028,11 +1277,42 @@ async fn playable_tracks(
         ids.push_bind(*id);
     }
     query.push(")");
-    let rows: Vec<(Uuid, String, String)> = query.build_query_as().fetch_all(db).await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, title, artist)| (id, (title, artist)))
-        .collect())
+    let playable: Vec<Uuid> = query.build_query_scalar().fetch_all(db).await?;
+    track_songs(db, &playable).await
+}
+
+/// Each of `tracks` the catalog has, as the song it is.
+async fn track_songs(db: &SqlitePool, tracks: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Song>> {
+    if tracks.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query = sqlx::QueryBuilder::new(
+        "SELECT t.id, t.mb_recording_id, t.title, t.duration_ms,
+                COALESCE(a.mb_artist_id, a.id)
+         FROM track t
+         LEFT JOIN track_artist c ON c.track_id = t.id
+         LEFT JOIN artist a ON a.id = c.artist_id
+         WHERE t.id IN (",
+    );
+    let mut ids = query.separated(", ");
+    for id in tracks {
+        ids.push_bind(*id);
+    }
+    query.push(")");
+    type Row = (Uuid, Option<Uuid>, String, Option<i64>, Option<Uuid>);
+    let rows: Vec<Row> = query.build_query_as().fetch_all(db).await?;
+    let mut songs: HashMap<Uuid, Song> = HashMap::new();
+    for (track, recording, title, length_ms, artist) in rows {
+        let song = songs.entry(track).or_insert_with(|| Song {
+            track: Some(track),
+            recording,
+            title,
+            artists: Vec::new(),
+            length_ms: length_ms.and_then(|ms| u64::try_from(ms).ok()),
+        });
+        song.artists.extend(artist);
+    }
+    Ok(songs)
 }
 
 /// The account's own songs by `artists` (catalog IDs): on albums in their
@@ -1048,7 +1328,7 @@ async fn library_songs(
         return Ok(Vec::new());
     }
     let mut query = sqlx::QueryBuilder::new(
-        "SELECT t.id, t.title, c.credited_name, COALESCE(a.mb_artist_id, a.id)
+        "SELECT t.id, COALESCE(a.mb_artist_id, a.id)
          FROM track t
          JOIN track_artist c ON c.track_id = t.id AND c.position = 0
          JOIN artist a ON a.id = c.artist_id
@@ -1070,14 +1350,18 @@ async fn library_songs(
         ids.push_bind(*id);
     }
     query.push(")");
-    let rows: Vec<(Uuid, String, String, Uuid)> = query.build_query_as().fetch_all(db).await?;
+    let rows: Vec<(Uuid, Uuid)> = query.build_query_as().fetch_all(db).await?;
+    let tracks: Vec<Uuid> = rows.iter().map(|(track, _)| *track).collect();
+    let mut songs = track_songs(db, &tracks).await?;
     Ok(rows
         .into_iter()
-        .filter(|(_, title, _, _)| !is_another_take(title, None))
-        .map(|(id, title, artist_name, artist)| Candidate {
-            choice: Choice::Track(id),
-            artist,
-            song: song_key(&title, &artist_name),
+        .filter_map(|(id, artist)| {
+            let song = songs.remove(&id)?;
+            (!is_another_take(&song.title, None)).then_some(Candidate {
+                choice: Choice::Track(id),
+                artist,
+                song,
+            })
         })
         .collect())
 }
@@ -1155,12 +1439,37 @@ mod tests {
         assert!(!is_another_take("Mysterious Ways", Some("Achtung Baby")));
     }
 
-    fn candidate(artist: u128, song: &str) -> Candidate {
-        Candidate {
-            choice: Choice::Track(Uuid::now_v7()),
-            artist: Uuid::from_u128(artist),
-            song: song.to_owned(),
+    /// A recording `id` of `title` by `artist`, `length_ms` long.
+    fn recording(id: u128, title: &str, artist: u128, length_ms: u64) -> Song {
+        Song {
+            track: None,
+            recording: Some(Uuid::from_u128(id)),
+            title: title.to_owned(),
+            artists: vec![Uuid::from_u128(artist)],
+            length_ms: Some(length_ms),
         }
+    }
+
+    fn candidate_of(artist: u128, song: Song) -> Candidate {
+        Candidate {
+            choice: Choice::Track(song.track.unwrap_or_else(Uuid::now_v7)),
+            artist: Uuid::from_u128(artist),
+            song,
+        }
+    }
+
+    /// A track of its own, by no one known.
+    fn candidate(artist: u128, title: &str) -> Candidate {
+        let song = Song {
+            track: Some(Uuid::now_v7()),
+            title: title.to_owned(),
+            ..Song::default()
+        };
+        candidate_of(artist, song)
+    }
+
+    fn titles(chosen: &[Candidate]) -> Vec<&str> {
+        chosen.iter().map(|c| c.song.title.as_str()).collect()
     }
 
     #[test]
@@ -1170,7 +1479,7 @@ mod tests {
             VecDeque::from([candidate(2, "b1"), candidate(2, "b2")]),
         ];
         let library = vec![VecDeque::from([candidate(3, "c1"), candidate(3, "c2")])];
-        let chosen = mix(listenbrainz, library, 10, 2);
+        let chosen = mix(listenbrainz, library, Heard::default(), 10, 2);
         let artists: Vec<u128> = chosen.iter().map(|c| c.artist.as_u128()).collect();
         // Every third from the library.
         assert_eq!(artists[2], 3);
@@ -1187,11 +1496,99 @@ mod tests {
     #[test]
     fn the_same_song_is_played_once() {
         let listenbrainz = vec![
-            VecDeque::from([candidate(1, "song|band")]),
-            VecDeque::from([candidate(2, "song|band"), candidate(2, "other|band")]),
+            VecDeque::from([candidate_of(1, recording(10, "Song", 1, 200_000))]),
+            VecDeque::from([
+                candidate_of(2, recording(10, "Song", 1, 200_000)),
+                candidate(2, "Other"),
+            ]),
         ];
-        let chosen = mix(listenbrainz, Vec::new(), 10, 2);
-        let songs: Vec<&str> = chosen.iter().map(|c| c.song.as_str()).collect();
-        assert_eq!(songs, ["song|band", "other|band"]);
+        let chosen = mix(listenbrainz, Vec::new(), Heard::default(), 10, 2);
+        assert_eq!(titles(&chosen), ["Song", "Other"]);
+    }
+
+    #[test]
+    fn a_song_heard_already_is_not_played_again() {
+        let listenbrainz = vec![
+            VecDeque::from([
+                candidate_of(1, recording(11, "Song", 1, 200_400)),
+                candidate(1, "Next"),
+            ]),
+            VecDeque::from([candidate(2, "Other")]),
+        ];
+        let heard = Heard::new(vec![recording(10, "Song", 1, 200_000)], HashMap::new());
+        let chosen = mix(listenbrainz, Vec::new(), heard, 10, 2);
+        assert_eq!(titles(&chosen), ["Next", "Other"]);
+    }
+
+    #[test]
+    fn one_song_is_told_by_its_recording_its_isrc_or_its_length() {
+        const LOST_SKY: u128 = 100;
+        let isrcs = HashMap::from([
+            (Uuid::from_u128(1), vec!["GB2LD1700406".to_owned()]),
+            (Uuid::from_u128(2), vec!["GB2LD1700406".to_owned()]),
+            (Uuid::from_u128(3), vec!["XX0000000001".to_owned()]),
+            (Uuid::from_u128(4), Vec::new()),
+        ]);
+        let lost = recording(1, "Lost", LOST_SKY, 157_192);
+        // The same recording, whatever else.
+        assert!(lost.same_as(&recording(1, "Lost (2021)", 0, 0), &isrcs));
+        // One ISRC: one song, whoever is credited and however long.
+        assert!(lost.same_as(&recording(2, "lost ", 7, 150_000), &isrcs));
+        // Other ISRCs: two songs, however alike.
+        assert!(!lost.same_as(&recording(3, "Lost", LOST_SKY, 157_192), &isrcs));
+        // Without an ISRC on one side: an artist in common and the length.
+        assert!(lost.same_as(&recording(4, "Lost", LOST_SKY, 157_500), &isrcs));
+        let file = Song {
+            track: Some(Uuid::from_u128(50)),
+            recording: None,
+            title: "Lost".to_owned(),
+            artists: vec![Uuid::from_u128(7), Uuid::from_u128(LOST_SKY)],
+            length_ms: Some(157_900),
+        };
+        assert!(lost.same_as(&file, &isrcs));
+        for other in [
+            Song {
+                length_ms: Some(159_500),
+                ..file.clone()
+            },
+            Song {
+                length_ms: None,
+                ..file.clone()
+            },
+            Song {
+                artists: vec![Uuid::from_u128(7)],
+                ..file.clone()
+            },
+            Song {
+                title: "Found".to_owned(),
+                ..file.clone()
+            },
+        ] {
+            assert!(!lost.same_as(&other, &isrcs), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn isrcs_are_wanted_only_where_a_title_comes_twice() {
+        let heard = [recording(1, "Lost", 1, 157_192), recording(2, "Home", 1, 1)];
+        let track = Song {
+            track: Some(Uuid::from_u128(9)),
+            recording: Some(Uuid::from_u128(8)),
+            title: "Intro".to_owned(),
+            ..Song::default()
+        };
+        let candidates = [
+            recording(3, "lost", 2, 157_191),
+            recording(4, "Elsewhere", 1, 1),
+            // The same track from ListenBrainz and from the library.
+            track.clone(),
+            track,
+            // Two songs of one name in one batch.
+            recording(5, "Dreams", 1, 1),
+            recording(6, "Dreams", 2, 1),
+        ];
+        let wanted = needing_isrcs(&heard, candidates.iter());
+        let ids: Vec<u128> = wanted.iter().map(|id| id.as_u128()).collect();
+        assert_eq!(ids, [1, 3, 5, 6]);
     }
 }

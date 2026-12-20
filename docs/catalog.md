@@ -193,6 +193,18 @@ exclusions and songs the account played in the last three hours.
 The server limits repetition by artist and broadens the selection
 as the station continues.
 
+A batch holds each song once and leaves out songs already queued or
+played, on any recording. Two songs are one song when they are the same
+recording, or have the same title and an ISRC in common, as one
+recording issued again under another of its artist's names does. Where
+either has no ISRC, as a file from the music folder, they are one song
+when they have the same title, an artist in common and lengths within a
+second. Songs of one name with other ISRCs or lengths, and live or other
+takes, are different songs. ISRCs come from ListenBrainz with the
+recordings it describes; others are asked for, 25 a request, only for
+songs whose titles match, and kept in memory. Queued songs outside the
+catalog are matched by what searches and earlier batches found.
+
 - ListenBrainz artist radio uses up to three seed artists, similar artists
   and their popular songs. Title and release filters remove live takes,
   concerts, remixes and demos. Recording metadata comes from a batch

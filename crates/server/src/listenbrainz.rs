@@ -158,6 +158,9 @@ pub struct MetadataRecording {
     /// In milliseconds, when known.
     #[serde(default)]
     pub length: Option<u64>,
+    /// Its ISRCs, `None` or empty when it has none.
+    #[serde(default)]
+    pub isrcs: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

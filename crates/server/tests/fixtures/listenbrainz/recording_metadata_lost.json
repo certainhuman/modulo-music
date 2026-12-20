@@ -1,0 +1,106 @@
+{
+ "5b5beda4-ed08-46ef-9e4f-1a47c4d1bce5": {
+  "artist": {
+   "artist_credit_id": 3278243,
+   "artists": [
+    {
+     "area": "Croatia",
+     "artist_mbid": "f7e971d2-9d84-4ead-ade1-8fc64226e9cc",
+     "gender": null,
+     "join_phrase": "",
+     "name": "Lost Sky",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/14866267",
+      "purchase for download": "https://www.beatport.com/artist/tule/418884",
+      "social network": "https://www.instagram.com/lostskydiary/",
+      "streaming": "https://tidal.com/artist/9805955",
+      "youtube": "https://www.youtube.com/channel/UC0e9cA2FBgEhhFuf1Kifujw"
+     },
+     "type": "Person"
+    }
+   ],
+   "name": "Lost Sky"
+  },
+  "recording": {
+   "first_release_date": "2017-10-26",
+   "isrcs": [
+    "GB2LD1700406"
+   ],
+   "length": 157192,
+   "name": "Lost",
+   "rels": [],
+   "url_rels": [
+    {
+     "type": "purchase for download",
+     "url": "https://music.apple.com/us/song/1869746014"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://www.deezer.com/track/3795069222"
+    },
+    {
+     "type": "free streaming",
+     "url": "https://open.spotify.com/track/3tcofk47uMjeNLSh9b9ZOb"
+    },
+    {
+     "type": "streaming",
+     "url": "https://tidal.com/track/492440496"
+    },
+    {
+     "type": "streaming",
+     "url": "https://music.apple.com/us/song/1869746014"
+    }
+   ]
+  },
+  "release": {
+   "album_artist_name": "Lost Sky",
+   "caa_id": 44580670998,
+   "caa_release_mbid": "46e6374f-97c3-4860-924d-2c50f07f7df5",
+   "mbid": "46e6374f-97c3-4860-924d-2c50f07f7df5",
+   "name": "Lost",
+   "release_group_mbid": "99c2815c-fa71-4511-b01e-4987058f670c",
+   "year": 2017
+  }
+ },
+ "d042981b-0a0e-4f11-a3bf-ae3c8f6f743d": {
+  "artist": {
+   "artist_credit_id": 2721802,
+   "artists": [
+    {
+     "area": "Croatia",
+     "artist_mbid": "f7e971d2-9d84-4ead-ade1-8fc64226e9cc",
+     "gender": null,
+     "join_phrase": "",
+     "name": "Tule",
+     "rels": {
+      "free streaming": "https://www.deezer.com/artist/14866267",
+      "purchase for download": "https://www.beatport.com/artist/tule/418884",
+      "social network": "https://www.instagram.com/lostskydiary/",
+      "streaming": "https://tidal.com/artist/9805955",
+      "youtube": "https://www.youtube.com/channel/UC0e9cA2FBgEhhFuf1Kifujw"
+     },
+     "type": "Person"
+    }
+   ],
+   "name": "Tule"
+  },
+  "recording": {
+   "first_release_date": "2017-10-26",
+   "isrcs": [
+    "GB2LD1700406"
+   ],
+   "length": 157191,
+   "name": "Lost",
+   "rels": []
+  },
+  "release": {
+   "album_artist_name": "Tule",
+   "caa_id": 44580670998,
+   "caa_release_mbid": "46e6374f-97c3-4860-924d-2c50f07f7df5",
+   "mbid": "9357694d-3c24-4a87-a883-1059c3351354",
+   "name": "Lost",
+   "release_group_mbid": "99c2815c-fa71-4511-b01e-4987058f670c",
+   "year": 2017
+  }
+ }
+}

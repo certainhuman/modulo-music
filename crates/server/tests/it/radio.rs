@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 use wiremock::matchers::{method, path, path_regex};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
 const RADIOHEAD: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
 const BLUR: &str = "ba853904-ae25-4ebb-89d6-c44cfbd71bd2";
@@ -104,12 +104,32 @@ async fn mount_listenbrainz(server: &MockServer) {
         .await;
     Mock::given(method("GET"))
         .and(path("/listenbrainz/1/metadata/recording/"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(
-            listenbrainz_fixture("recording_metadata_radiohead.json"),
-            "application/json",
-        ))
+        .respond_with(described("recording_metadata_radiohead.json"))
         .mount(server)
         .await;
+}
+
+/// ListenBrainz's metadata, answering for the recordings asked about.
+struct Described(serde_json::Map<String, Value>);
+
+impl Respond for Described {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let asked = request
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "recording_mbids")
+            .map(|(_, ids)| ids.into_owned())
+            .unwrap_or_default();
+        let answer: serde_json::Map<String, Value> = asked
+            .split(',')
+            .filter_map(|id| Some((id.to_owned(), self.0.get(id)?.clone())))
+            .collect();
+        ResponseTemplate::new(200).set_body_json(Value::Object(answer))
+    }
+}
+
+fn described(fixture: &str) -> Described {
+    Described(serde_json::from_str(&listenbrainz_fixture(fixture)).unwrap())
 }
 
 async fn setup(streaming: bool) -> Setup {
@@ -347,6 +367,9 @@ async fn an_artist_station_mixes_listenbrainz_and_the_library() {
         artists.windows(2).all(|pair| pair[0] != pair[1]),
         "{artists:?}"
     );
+    // No two songs of one title, so no ISRCs asked for beside the songs
+    // described.
+    assert_eq!(setup.described_how_often().await, 1);
 
     // Only IDs went to ListenBrainz.
     for request in setup.server.received_requests().await.unwrap() {
@@ -405,6 +428,218 @@ async fn songs_queued_or_played_already_are_left_out() {
     .unwrap();
     let later = titles(&setup.of_radiohead().await);
     assert!(!later.contains(&"Song 2".to_owned()), "{later:?}");
+}
+
+/// Lost Sky's MusicBrainz ID: Tule until 2021.
+const LOST_SKY: &str = "f7e971d2-9d84-4ead-ade1-8fc64226e9cc";
+/// "Lost" as first issued, credited to Tule, and issued again credited to
+/// Lost Sky: two recordings, one ISRC.
+const LOST_BY_TULE: &str = "d042981b-0a0e-4f11-a3bf-ae3c8f6f743d";
+const LOST_BY_LOST_SKY: &str = "5b5beda4-ed08-46ef-9e4f-1a47c4d1bce5";
+/// Made up: an artist like Lost Sky, and a song of theirs.
+const SOMEONE_ELSE: &str = "77777777-7777-4777-8777-777777777777";
+const ELSEWHERE: &str = "55555555-5555-4555-8555-555555555555";
+
+/// Lost Sky in the catalog, and ListenBrainz suggesting "Lost" credited to
+/// Tule, and a song by an artist like them, for stations like theirs. `more` describes
+/// other recordings, as ListenBrainz would.
+async fn mount_lost_sky(setup: &Setup, more: Value) -> Uuid {
+    Mock::given(method("GET"))
+        .and(path(format!("/listenbrainz/1/lb-radio/artist/{LOST_SKY}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            LOST_SKY: [
+                {"recording_mbid": LOST_BY_TULE, "similar_artist_mbid": LOST_SKY,
+                 "similar_artist_name": "Lost Sky", "total_listen_count": 500},
+                {"recording_mbid": ELSEWHERE, "similar_artist_mbid": SOMEONE_ELSE,
+                 "similar_artist_name": "Someone Else", "total_listen_count": 100},
+            ],
+        })))
+        .mount(&setup.server)
+        .await;
+    let Described(mut known) = described("recording_metadata_lost.json");
+    known.insert(
+        ELSEWHERE.to_owned(),
+        described_recording((SOMEONE_ELSE, "Someone Else"), "Elsewhere", 200_000, None),
+    );
+    if let Value::Object(more) = more {
+        known.extend(more);
+    }
+    Mock::given(method("GET"))
+        .and(path("/listenbrainz/1/metadata/recording/"))
+        .respond_with(Described(known))
+        .mount(&setup.server)
+        .await;
+    artist(&setup.state.db, "Lost Sky", Some(LOST_SKY), "Lost Sky").await
+}
+
+/// A recording as ListenBrainz describes one.
+fn described_recording(
+    (artist, name): (&str, &str),
+    title: &str,
+    length_ms: u64,
+    isrcs: Option<&[&str]>,
+) -> Value {
+    json!({
+        "artist": {
+            "name": name,
+            "artists": [{"artist_mbid": artist, "name": name, "join_phrase": ""}],
+        },
+        "recording": {"name": title, "length": length_ms, "isrcs": isrcs},
+    })
+}
+
+async fn set_length(db: &SqlitePool, track: Uuid, length_ms: i64) {
+    sqlx::query("UPDATE track SET duration_ms = ? WHERE id = ?")
+        .bind(length_ms)
+        .bind(track)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+impl Setup {
+    /// How many times ListenBrainz was asked what recordings are.
+    async fn described_how_often(&self) -> usize {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path().ends_with("/metadata/recording/"))
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn the_song_playing_is_not_queued_again_on_another_recording() {
+    let setup = setup(true).await;
+    let lost_sky = mount_lost_sky(&setup, json!({})).await;
+    // "Lost" as stored from its second issue, playing, as autoplay asks
+    // for what follows.
+    let db = &setup.state.db;
+    let playing = song(db, lost_sky, "Lost", Some(LOST_BY_LOST_SKY), false).await;
+    set_length(db, playing, 157_192).await;
+    let station = json!({
+        "seed": {"kind": "recent", "ids": [playing]},
+        "exclude": [playing, LOST_BY_LOST_SKY],
+    });
+    let items = setup.station(station.clone()).await;
+    assert_eq!(titles(&items), ["Elsewhere"]);
+    // The songs suggested were described, with their ISRCs; the one
+    // playing's ISRC was asked for apart, and kept for the next batch.
+    assert_eq!(setup.described_how_often().await, 2);
+    let items = setup.station(station).await;
+    assert_eq!(titles(&items), ["Elsewhere"]);
+    assert_eq!(setup.described_how_often().await, 2);
+}
+
+#[tokio::test]
+async fn a_song_of_the_same_name_on_another_isrc_plays() {
+    const ANOTHER_LOST: &str = "66666666-6666-4666-8666-666666666666";
+    let setup = setup(true).await;
+    let lost_sky = mount_lost_sky(
+        &setup,
+        json!({ANOTHER_LOST: described_recording((LOST_SKY, "Lost Sky"), "Lost", 157_000, Some(&["XX0000000001"]))}),
+    )
+    .await;
+    // As long as "Lost", by the same artist, but another recording by its
+    // ISRC.
+    let db = &setup.state.db;
+    let queued = song(db, lost_sky, "Lost", Some(ANOTHER_LOST), false).await;
+    set_length(db, queued, 157_000).await;
+    let items = setup
+        .station(json!({
+            "seed": {"kind": "artist", "musicbrainz_id": LOST_SKY},
+            "exclude": [queued, ANOTHER_LOST],
+        }))
+        .await;
+    let titles = titles(&items);
+    assert!(titles.contains(&"Lost".to_owned()), "{titles:?}");
+}
+
+#[tokio::test]
+async fn without_an_isrc_a_copy_is_told_by_its_length() {
+    let setup = setup(true).await;
+    let lost_sky = mount_lost_sky(&setup, json!({})).await;
+    // A copy from the music folder: no recording, so no ISRC.
+    let db = &setup.state.db;
+    let copy = song(db, lost_sky, "Lost", None, false).await;
+    for (length_ms, plays) in [(157_800, false), (159_500, true)] {
+        set_length(db, copy, length_ms).await;
+        let items = setup
+            .station(json!({
+                "seed": {"kind": "artist", "musicbrainz_id": LOST_SKY},
+                "exclude": [copy],
+            }))
+            .await;
+        let titles = titles(&items);
+        assert_eq!(
+            titles.contains(&"Lost".to_owned()),
+            plays,
+            "{length_ms}: {titles:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn other_recordings_of_songs_queued_or_played_are_left_out() {
+    let setup = setup(true).await;
+    mount_listenbrainz(&setup.server).await;
+    let db = &setup.state.db;
+    // Queued: a song a search found, on another recording than
+    // ListenBrainz's, which knows nothing of it...
+    let found: modulo_server::musicbrainz::model::Recording = serde_json::from_value(json!({
+        "id": "44444444-4444-4444-8444-444444444444",
+        "title": "Another Toe in the Ocean",
+        "length": 226_300,
+        "artist-credit": [{
+            "name": "Pixies",
+            "artist": {"id": PIXIES, "name": "Pixies", "sort-name": "Pixies"},
+        }],
+    }))
+    .unwrap();
+    setup.state.listening.remember([&found]);
+    // ...and another artist's song of the same name as one of its.
+    let ronnie_lane = artist(db, "Ronnie Lane", None, "Lane, Ronnie").await;
+    let other_road = song(db, ronnie_lane, "One for the Road", None, true).await;
+    set_length(db, other_road, 206_000).await;
+    // Played lately: a copy from the music folder.
+    let blur: Uuid = sqlx::query_scalar("SELECT id FROM artist WHERE mb_artist_id = ?")
+        .bind(Uuid::parse_str(BLUR).unwrap())
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let sunday = song(db, blur, "Sunday Sunday", None, true).await;
+    set_length(db, sunday, 158_500).await;
+    modulo_server::plays::record(
+        db,
+        setup.admin,
+        &[modulo_server::plays::Play {
+            track_id: sunday,
+            played_at: now_ms() - 60_000,
+            listened_ms: 120_000,
+            ..Default::default()
+        }],
+    )
+    .await
+    .unwrap();
+
+    let items = setup
+        .station(json!({
+            "seed": {"kind": "artist", "musicbrainz_id": RADIOHEAD},
+            "exclude": [found.id, other_road],
+        }))
+        .await;
+    let titles = titles(&items);
+    assert!(
+        !titles.contains(&"Another Toe in the Ocean".to_owned()),
+        "{titles:?}"
+    );
+    assert!(!titles.contains(&"Sunday Sunday".to_owned()), "{titles:?}");
+    assert!(
+        titles.contains(&"One for the Road".to_owned()),
+        "{titles:?}"
+    );
 }
 
 fn now_ms() -> i64 {

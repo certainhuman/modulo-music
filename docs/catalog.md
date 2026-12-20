@@ -83,6 +83,25 @@ server and party links have separate [errors](api.md#import-from-a-link).
   Access continues after link expiration until you leave or the owner
   removes you. Existing ownership and permissions stay unchanged.
 
+## Which edition an album brings in
+
+A MusicBrainz album has editions, each with its own track list. Adding
+the album, previewing it or playing it from MusicBrainz uses one edition,
+picked in this order:
+
+1. Official editions over bootlegs and promos.
+2. The album itself over an edition whose title or note says
+   instrumental, a cappella, karaoke, clean, edited or censored, unless
+   every edition says it.
+3. The most common track count, so a deluxe reissue or box set gives way.
+   A tie goes to the shorter.
+4. An edition credited as the album is. A reissue under the artist's
+   later name has its own recordings, credited by that name.
+5. The earliest, an exact date before a vaguer one.
+
+[Refreshing](#refreshing-an-album) picks again, so an album brought in
+as another edition changes to this one. Plays stay with the songs played.
+
 ## Refreshing an album
 
 **Refresh** (`POST /catalog/albums/{id}/refresh`) checks the cover and

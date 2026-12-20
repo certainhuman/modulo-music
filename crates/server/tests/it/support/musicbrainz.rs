@@ -84,7 +84,7 @@ pub async fn mount_album(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/ws/2/release"))
         .and(query_param("release-group", ALBUM))
-        .and(query_param("inc", "media"))
+        .and(query_param("inc", "media artist-credits release-groups"))
         .respond_with(recorded("releases_of_release_group.json"))
         .mount(server)
         .await;

@@ -327,8 +327,9 @@ impl MusicBrainz {
         Ok(albums)
     }
 
-    /// Lists the editions of a release group, without their track lists.
-    /// Very large release groups are cut off at 100 editions.
+    /// Lists the editions of a release group, without their track lists,
+    /// each with its credit and the release group's. Very large release
+    /// groups are cut off at 100 editions.
     pub async fn releases_of_release_group(
         &self,
         release_group_id: Uuid,
@@ -338,7 +339,7 @@ impl MusicBrainz {
                 "release",
                 &[
                     ("release-group", release_group_id.to_string()),
-                    ("inc", "media".to_owned()),
+                    ("inc", "media artist-credits release-groups".to_owned()),
                     ("limit", BROWSE_LIMIT.to_string()),
                 ],
             )

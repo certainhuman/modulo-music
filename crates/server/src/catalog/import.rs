@@ -212,8 +212,10 @@ fn edition_marks(edition: &ReleaseSummary) -> Vec<&'static str> {
 /// album's own, as with an album of instrumentals. Among what is left, the
 /// most common track count identifies the standard edition (rather than a
 /// deluxe reissue or a box set), with ties going to the shorter one. Of the
-/// editions with that track count, the earliest wins, and an exact date
-/// beats a vaguer one.
+/// editions with that track count, one credited as the album is comes
+/// first: a reissue under the artist's later name has other recordings,
+/// credited by that name, and often the original's date. Then the earliest
+/// wins, and an exact date beats a vaguer one.
 fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
     let with_tracks = || editions.iter().filter(|edition| edition.track_count() > 0);
     let official = || with_tracks().filter(|edition| edition.status.as_deref() == Some("Official"));
@@ -249,10 +251,34 @@ fn choose_release(editions: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
         .iter()
         .max_by_key(|&(&track_count, &editions)| (editions, Reverse(track_count)))?;
 
+    let album_credit = editions
+        .iter()
+        .filter_map(|edition| edition.release_group.as_ref())
+        .map(|group| group.artist_credit.as_slice())
+        .find(|credit| !credit.is_empty());
+    let credited_otherwise = |edition: &ReleaseSummary| {
+        album_credit.is_some_and(|album| {
+            !edition.artist_credit.is_empty() && !same_credit(&edition.artist_credit, album)
+        })
+    };
     candidates
         .into_iter()
         .filter(|edition| edition.track_count() == typical_track_count)
-        .min_by_key(|edition| date_sort_key(edition.date.as_deref()))
+        .min_by_key(|edition| {
+            (
+                credited_otherwise(edition),
+                date_sort_key(edition.date.as_deref()),
+            )
+        })
+}
+
+/// Whether two credits name the same artists by the same names, whatever
+/// joins them or the case they are written in.
+fn same_credit(one: &[ArtistCredit], other: &[ArtistCredit]) -> bool {
+    one.len() == other.len()
+        && one.iter().zip(other).all(|(one, other)| {
+            one.artist.id == other.artist.id && one.name.to_lowercase() == other.name.to_lowercase()
+        })
 }
 
 /// Orders MusicBrainz dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or none) so that
@@ -386,11 +412,69 @@ mod tests {
             media: vec![MediumSummary {
                 track_count: tracks,
             }],
+            artist_credit: Vec::new(),
+            release_group: None,
         }
     }
 
     fn chosen(editions: &[ReleaseSummary]) -> Option<u128> {
         choose_release(editions).map(|edition| edition.id.as_u128())
+    }
+
+    /// `artist` credited as `name`.
+    fn credit(artist: u128, name: &str) -> Vec<ArtistCredit> {
+        vec![ArtistCredit {
+            name: name.to_owned(),
+            joinphrase: String::new(),
+            artist: musicbrainz::model::Artist {
+                id: Uuid::from_u128(artist),
+                name: "Lost Sky".to_owned(),
+                sort_name: "Lost Sky".to_owned(),
+                disambiguation: None,
+                kind: None,
+                country: None,
+                score: None,
+                provisional: false,
+            },
+        }]
+    }
+
+    /// An edition credited as `name`, of an album credited as `album`.
+    fn credited(id: u128, date: &str, name: &str, album: &str) -> ReleaseSummary {
+        let mut edition = edition(id, Some("Official"), Some(date), 1);
+        edition.artist_credit = credit(7, name);
+        edition.release_group = Some(musicbrainz::model::ReleaseGroup {
+            id: Uuid::from_u128(99),
+            title: "Lost".to_owned(),
+            primary_type: Some("Single".to_owned()),
+            first_release_date: Some("2017-10-26".to_owned()),
+            artist_credit: credit(7, album),
+            score: None,
+            release_count: None,
+            secondary_types: Vec::new(),
+        });
+        edition
+    }
+
+    /// Tule's "Lost": MusicBrainz lists first a reissue credited by the
+    /// artist's later name, Lost Sky, with the original's date and its own
+    /// recording.
+    #[test]
+    fn the_edition_credited_as_the_album_beats_a_reissue_under_a_later_name() {
+        let editions = [
+            credited(1, "2017-10-26", "Lost Sky", "Tule"),
+            credited(2, "2017-10-26", "Tule", "Tule"),
+        ];
+        assert_eq!(chosen(&editions), Some(2));
+    }
+
+    #[test]
+    fn a_credit_differing_only_in_case_is_the_albums() {
+        let editions = [
+            credited(1, "2017-10-26", "Lost Sky", "Tule"),
+            credited(2, "2017-10-27", "TULE", "Tule"),
+        ];
+        assert_eq!(chosen(&editions), Some(2));
     }
 
     #[test]

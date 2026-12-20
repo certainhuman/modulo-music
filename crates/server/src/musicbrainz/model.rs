@@ -125,6 +125,13 @@ pub struct ReleaseSummary {
     pub date: Option<String>,
     #[serde(default)]
     pub media: Vec<MediumSummary>,
+    /// Who the edition is credited to, which can differ from the album's
+    /// credit, as for a reissue under the artist's later name.
+    #[serde(default, rename = "artist-credit")]
+    pub artist_credit: Vec<ArtistCredit>,
+    /// The album it is an edition of, with the album's own credit.
+    #[serde(default, rename = "release-group")]
+    pub release_group: Option<ReleaseGroup>,
 }
 
 impl ReleaseSummary {

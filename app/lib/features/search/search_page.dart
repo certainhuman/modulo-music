@@ -928,9 +928,12 @@ class _AllResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albums = ref.watch(albumSearchProvider(text));
-    final tracks = ref.watch(trackSearchProvider(text));
+    // Asked for in this order, which the server asks MusicBrainz in, one
+    // question at a time, as they come: the top result and the songs
+    // first, the albums' shelf below them last.
     final artists = ref.watch(artistSearchProvider(text));
+    final tracks = ref.watch(trackSearchProvider(text));
+    final albums = ref.watch(albumSearchProvider(text));
     final search = ref.read(searchProvider.notifier);
     final all = [albums, tracks, artists];
     if (all.every((results) => results.isLoading)) return const _Searching();

@@ -60,6 +60,12 @@ class ServerUnreachableException extends ServerException {
   final bool timedOut;
 }
 
+/// A request the app called off before the server answered, as a search
+/// no longer wanted. The server was reached, and stops on being dropped.
+class RequestCalledOffException extends ServerException {
+  const RequestCalledOffException() : super('The request was called off.');
+}
+
 /// Whether an answer with [status], [contentType] and [body] is something
 /// other than the Modulo server speaking: a failure without the server's
 /// own words (502, 503, 504 and Cloudflare's 520 to 530 among them), or a
@@ -1002,38 +1008,49 @@ class ServerApi {
 
   /// Searches MusicBrainz for albums. [text] can be a title, an artist, or
   /// both in any order.
-  Future<SearchResults<AlbumSearchResult>> searchAlbums(String text) async =>
-      SearchResults.fromJson(
-        await _get(
-          ['api', 'v1', 'metadata', 'albums'],
-          query: {'q': text},
-          timeout: _musicBrainzTimeout,
-        ),
-        AlbumSearchResult.fromJson,
-      );
+  ///
+  /// Each search can be called off by completing [callOff], which ends it
+  /// with a [RequestCalledOffException] and stops the server asking for it.
+  Future<SearchResults<AlbumSearchResult>> searchAlbums(
+    String text, {
+    Future<void>? callOff,
+  }) async => SearchResults.fromJson(
+    await _get(
+      ['api', 'v1', 'metadata', 'albums'],
+      query: {'q': text},
+      timeout: _musicBrainzTimeout,
+      callOff: callOff,
+    ),
+    AlbumSearchResult.fromJson,
+  );
 
   /// Searches YouTube Music for playlists: MusicBrainz has none.
   Future<SearchResults<YoutubeMusicPlaylist>> searchPlaylists(
-    String text,
-  ) async => SearchResults.fromJson(
+    String text, {
+    Future<void>? callOff,
+  }) async => SearchResults.fromJson(
     await _get(
       ['api', 'v1', 'metadata', 'playlists'],
       query: {'q': text},
       timeout: _musicBrainzTimeout,
+      callOff: callOff,
     ),
     YoutubeMusicPlaylist.fromJson,
   );
 
   /// Searches MusicBrainz for artists by name.
-  Future<SearchResults<ArtistSearchResult>> searchArtists(String text) async =>
-      SearchResults.fromJson(
-        await _get(
-          ['api', 'v1', 'metadata', 'artists'],
-          query: {'q': text},
-          timeout: _musicBrainzTimeout,
-        ),
-        ArtistSearchResult.fromJson,
-      );
+  Future<SearchResults<ArtistSearchResult>> searchArtists(
+    String text, {
+    Future<void>? callOff,
+  }) async => SearchResults.fromJson(
+    await _get(
+      ['api', 'v1', 'metadata', 'artists'],
+      query: {'q': text},
+      timeout: _musicBrainzTimeout,
+      callOff: callOff,
+    ),
+    ArtistSearchResult.fromJson,
+  );
 
   /// An artist's page, from MusicBrainz, with what the library has marked.
   Future<ArtistPage> artistPage(String musicbrainzId) async =>
@@ -1060,16 +1077,20 @@ class ServerApi {
         ], timeout: _youtubeMusicTimeout),
       );
 
-  /// Searches MusicBrainz for songs. [text] is as for [searchAlbums].
-  Future<SearchResults<TrackSearchResult>> searchTracks(String text) async =>
-      SearchResults.fromJson(
-        await _get(
-          ['api', 'v1', 'metadata', 'tracks'],
-          query: {'q': text},
-          timeout: _musicBrainzTimeout,
-        ),
-        TrackSearchResult.fromJson,
-      );
+  /// Searches MusicBrainz for songs. [text] and [callOff] are as for
+  /// [searchAlbums].
+  Future<SearchResults<TrackSearchResult>> searchTracks(
+    String text, {
+    Future<void>? callOff,
+  }) async => SearchResults.fromJson(
+    await _get(
+      ['api', 'v1', 'metadata', 'tracks'],
+      query: {'q': text},
+      timeout: _musicBrainzTimeout,
+      callOff: callOff,
+    ),
+    TrackSearchResult.fromJson,
+  );
 
   /// What the page at a link to YouTube, YouTube Music, Bandcamp or
   /// SoundCloud has on it, as adding it would bring it in. The server reads
@@ -1636,7 +1657,8 @@ class ServerApi {
     List<String> path, {
     Map<String, String>? query,
     Duration timeout = _timeout,
-  }) => _send('GET', path, query: query, timeout: timeout);
+    Future<void>? callOff,
+  }) => _send('GET', path, query: query, timeout: timeout, callOff: callOff);
 
   Future<Json> _post(
     List<String> path,
@@ -1652,9 +1674,17 @@ class ServerApi {
     Map<String, String>? query,
     Json? body,
     Duration timeout = _timeout,
+    Future<void>? callOff,
   }) async {
     if (method == 'GET') {
-      return _ask(method, path, query: query, body: body, timeout: timeout);
+      return _ask(
+        method,
+        path,
+        query: query,
+        body: body,
+        timeout: timeout,
+        callOff: callOff,
+      );
     }
     _onWrite?.call();
     try {
@@ -1671,15 +1701,18 @@ class ServerApi {
     }
   }
 
-  /// Makes the request [_send] is asked for.
+  /// Makes the request [_send] is asked for. Completing [callOff] drops
+  /// it, which the server takes as being told to stop.
   Future<Json> _ask(
     String method,
     List<String> path, {
     Map<String, String>? query,
     Json? body,
     Duration timeout = _timeout,
+    Future<void>? callOff,
   }) async {
-    final request = http.Request(method, _url(path, query: query))
+    final url = _url(path, query: query);
+    final request = http.AbortableRequest(method, url, abortTrigger: callOff)
       ..headers.addAll(authHeaders)
       // Says the request comes from the app itself, which a page on another
       // site could not say. The server insists on it before a browser's
@@ -1702,6 +1735,9 @@ class ServerApi {
           .timeout(timeout);
     } on TimeoutException {
       throw _tooSlow();
+    } on http.RequestAbortedException {
+      // Not the server's doing: it was reached.
+      throw const RequestCalledOffException();
     } on http.ClientException {
       throw _notThere();
     }

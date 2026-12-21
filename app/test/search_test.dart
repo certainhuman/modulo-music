@@ -37,6 +37,13 @@ Finder _row(String text) =>
 Finder _inRow(String text, Finder what) =>
     find.descendant(of: _row(text), matching: what);
 
+/// The searches [app] called off before they were answered, as
+/// `albums: words`.
+List<String> _calledOff(TestApp app) => [
+  for (final url in app.server.calledOff)
+    '${url.pathSegments.last}: ${url.queryParameters['q']}',
+];
+
 /// Whether the sidebar shows the library as the section on screen.
 bool _onLibrary(WidgetTester tester) =>
     currentSection(tester).index == Destination.library.index;
@@ -334,6 +341,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.server.searches, hasLength(1));
     expect(app.offline.documents['recent-searches']?['words'], ['radiohead']);
+  });
+
+  testWidgets('words typed on the way to others are not searched for on', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, desktop);
+    app.server.holdSearches = Completer<void>();
+    await _openSearch(tester);
+    await tapChip(tester, 'Albums');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'radio');
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.enterText(find.byType(TextField), 'radiohead');
+    await tester.pump(const Duration(milliseconds: 700));
+
+    // Called off, so that the server stops asking MusicBrainz for it.
+    expect(_calledOff(app), ['albums: radio']);
+    app.server.holdSearches!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    expect(_calledOff(app), ['albums: radio']);
+  });
+
+  testWidgets('a search goes on while its words are searched for', (
+    tester,
+  ) async {
+    final app = await pumpApp(tester, desktop);
+    app.server.holdSearches = Completer<void>();
+    await _openSearch(tester);
+    await tester.enterText(find.byType(TextField), 'radiohead');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+
+    // Only songs shown, while albums and artists are still being found.
+    await tapChip(tester, 'Songs');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_calledOff(app), isEmpty);
+
+    app.server.holdSearches!.complete();
+    await tester.pumpAndSettle();
+    await tapChip(tester, 'Albums');
+    await tester.pumpAndSettle();
+    expect(find.text('Pablo Honey'), findsOneWidget);
+    // Asked for once each, artists and songs before albums.
+    expect(app.server.searches, [
+      'artists: radiohead',
+      'tracks: radiohead',
+      'albums: radiohead',
+    ]);
   });
 
   testWidgets('a letter alone waits for the search key', (tester) async {

@@ -2,15 +2,17 @@
 
 pub mod model;
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::future::Future;
 use std::sync::RwLock;
 use std::time::Duration;
 
 use reqwest::header::{RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use serde::de::DeserializeOwned;
-use tokio::sync::Mutex;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -37,11 +39,16 @@ const SEARCH_PAGE: u32 = 100;
 const SEARCH_WHOLE_UP_TO: u32 = 300;
 /// The most words of a search that are each required to match.
 const SEARCH_WORDS: usize = 12;
-/// How many times a request is retried after MusicBrainz reports it is busy.
+/// How many times a request a person waits on is retried after MusicBrainz
+/// reports it is busy.
 ///
 /// MusicBrainz sheds load by refusing a share of all requests, whoever sends
-/// them, so on a busy day several refusals in a row are normal.
-const BUSY_RETRIES: u32 = 4;
+/// them, so on a busy day several refusals in a row are normal. When two in
+/// three are refused, four retries leave one search in eight failing, to be
+/// tried again by hand from the start; nine leave one in fifty.
+const BUSY_RETRIES: u32 = 9;
+/// The same, for work in the background, which is tried again later.
+const BUSY_RETRIES_IN_BACKGROUND: u32 = 4;
 /// The longest wait before one retry, whatever MusicBrainz asks for.
 const LONGEST_BUSY_WAIT: Duration = Duration::from_secs(4);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -85,6 +92,70 @@ impl Default for Pacing {
             min_interval: Duration::from_secs(1),
             busy_backoff: Duration::from_secs(1),
         }
+    }
+}
+
+/// How soon a request is wanted, which decides who goes first when several
+/// wait for MusicBrainz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Urgency {
+    /// Asked for nobody in particular, or for a picture: goes once nothing
+    /// a person waits on is waiting.
+    Background,
+    /// A person waits on the answer, as on a search.
+    Waited,
+}
+
+tokio::task_local! {
+    static URGENCY: Urgency;
+}
+
+/// Does `work`, its requests to MusicBrainz going after those a person waits
+/// on, such as a search: for what is done unasked, and for pictures.
+pub async fn in_background<F: Future>(work: F) -> F::Output {
+    URGENCY.scope(Urgency::Background, work).await
+}
+
+/// How soon the request being made is wanted.
+fn urgency() -> Urgency {
+    URGENCY
+        .try_with(|urgency| *urgency)
+        .unwrap_or(Urgency::Waited)
+}
+
+/// Who may ask MusicBrainz next, and when.
+struct Slots {
+    /// Earliest time the next request may start.
+    next: Instant,
+    /// Requests waiting their turn, the most urgent first, then the oldest,
+    /// each with the earliest it may be sent: later than now while it waits
+    /// to be tried again.
+    waiting: BTreeMap<Place, Instant>,
+    /// The last number given to a request in line.
+    numbered: u64,
+}
+
+/// A request's place in line, which it keeps while it is tried again.
+type Place = (Reverse<Urgency>, u64);
+
+impl Slots {
+    /// The request that goes next, if one may be sent `now`: the first in
+    /// line that may. Work in the background waits while anything a person
+    /// waits on is in line, even one waiting to be tried again.
+    fn next_up(&self, now: Instant) -> Option<Place> {
+        let mut waited = false;
+        for (place, not_before) in &self.waiting {
+            let (Reverse(urgency), _) = *place;
+            match urgency {
+                Urgency::Background if waited => return None,
+                Urgency::Background => {}
+                Urgency::Waited => waited = true,
+            }
+            if *not_before <= now {
+                return Some(*place);
+            }
+        }
+        None
     }
 }
 
@@ -149,9 +220,11 @@ pub struct MusicBrainz {
     /// on the Administration page, as for a mirror, from the next request.
     root: RwLock<Url>,
     pacing: RwLock<Pacing>,
-    /// Earliest time the next request may start. Holding the lock while
-    /// waiting makes concurrent callers queue up in order.
-    next_slot: Mutex<Instant>,
+    /// Who asks next: one request at a time, at the pace allowed, those a
+    /// person waits on first and otherwise in the order they came.
+    slots: std::sync::Mutex<Slots>,
+    /// Told when those waiting change, so that each sees whether it is next.
+    turn: Notify,
     /// Artists looked up lately, and when.
     artists: std::sync::Mutex<HashMap<Uuid, (ArtistLookup, Instant)>>,
 }
@@ -206,7 +279,12 @@ impl MusicBrainz {
             user_agent: user_agent.into(),
             pacing: RwLock::new(within_limits(&root, pacing)),
             root: RwLock::new(root),
-            next_slot: Mutex::new(Instant::now()),
+            slots: std::sync::Mutex::new(Slots {
+                next: Instant::now(),
+                waiting: BTreeMap::new(),
+                numbered: 0,
+            }),
+            turn: Notify::new(),
             artists: std::sync::Mutex::new(HashMap::new()),
         })
     }
@@ -464,14 +542,20 @@ impl MusicBrainz {
                 // the same as how many items are kept: see below.
                 let mut fetched = items.len() as u32;
                 let mut seen: HashSet<Uuid> = items.iter().map(P::id).collect();
-                // Bounded by requests as well as by results, in case a
-                // server keeps answering with short pages.
-                for _ in 1..SEARCH_WHOLE_UP_TO / SEARCH_PAGE {
-                    if fetched >= total || total > SEARCH_WHOLE_UP_TO {
-                        break;
-                    }
-                    match self.search_page::<P>(entity, &query, fetched).await {
-                        Ok((_, more)) if more.is_empty() => break,
+                // The rest is asked for all at once, so that each page waits
+                // only for its turn and not for the page before to arrive.
+                // Pages as long as the first: a mirror may give fewer than
+                // asked for. Bounded by requests as well as by results.
+                let step = fetched;
+                let offsets = (1..SEARCH_WHOLE_UP_TO / SEARCH_PAGE)
+                    .map(|page| page * step)
+                    .take_while(|offset| *offset < total && total <= SEARCH_WHOLE_UP_TO);
+                let pages = futures_util::future::join_all(
+                    offsets.map(|offset| self.search_page::<P>(entity, &query, offset)),
+                )
+                .await;
+                for page in pages {
+                    match page {
                         Ok((_, more)) => {
                             fetched += more.len() as u32;
                             // MusicBrainz orders equal matches differently
@@ -479,10 +563,9 @@ impl MusicBrainz {
                             // can repeat what an earlier one had.
                             items.extend(more.into_iter().filter(|item| seen.insert(P::id(item))));
                         }
-                        // What was found so far is still worth showing.
+                        // What was found is still worth showing.
                         Err(error) => {
                             tracing::warn!(%error, "could not fetch the rest of a search");
-                            break;
                         }
                     }
                 }
@@ -532,10 +615,15 @@ impl MusicBrainz {
             .join(path)
             .expect("paths are built from fixed text and UUIDs");
 
-        let mut retries_left = BUSY_RETRIES;
+        let mut retries_left = match urgency() {
+            Urgency::Waited => BUSY_RETRIES,
+            Urgency::Background => BUSY_RETRIES_IN_BACKGROUND,
+        };
         let mut backoff = read(&self.pacing).busy_backoff;
+        let turn = self.join_line();
+        let mut not_before = Instant::now();
         loop {
-            self.wait_for_slot().await;
+            turn.wait(not_before).await;
             let response = self
                 .http
                 .get(url.clone())
@@ -558,14 +646,15 @@ impl MusicBrainz {
                 StatusCode::NOT_FOUND => return Err(Error::NotFound),
                 _ if busy && retries_left > 0 => {
                     // MusicBrainz says how long to wait, and when it is only
-                    // shedding load that is no time at all: the spacing
-                    // between requests is wait enough.
+                    // shedding load that is a second at most: about the
+                    // spacing between requests. The request keeps its place
+                    // in line meanwhile.
                     let wait = retry_after(&response)
                         .unwrap_or(backoff)
                         .min(LONGEST_BUSY_WAIT);
                     tracing::debug!(%status, ?wait, "MusicBrainz is busy, retrying");
                     retries_left -= 1;
-                    tokio::time::sleep(wait).await;
+                    not_before = Instant::now() + wait;
                     backoff *= 2;
                 }
                 _ if busy => return Err(Error::Busy),
@@ -574,10 +663,86 @@ impl MusicBrainz {
         }
     }
 
+    /// A place in line to ask MusicBrainz, behind those a person waits on
+    /// if this is [work in the background](in_background).
+    fn join_line(&self) -> Turn<'_> {
+        let mut slots = lock(&self.slots);
+        slots.numbered += 1;
+        Turn {
+            client: self,
+            place: (Reverse(urgency()), slots.numbered),
+        }
+    }
+
+    /// Waits for a turn at once, as a request does the first time.
+    #[cfg(test)]
     async fn wait_for_slot(&self) {
-        let mut next_slot = self.next_slot.lock().await;
-        tokio::time::sleep_until(*next_slot).await;
-        *next_slot = Instant::now() + self.min_interval();
+        self.join_line().wait(Instant::now()).await;
+    }
+}
+
+/// A request's place in the line for MusicBrainz, given up when dropped.
+struct Turn<'a> {
+    client: &'a MusicBrainz,
+    place: Place,
+}
+
+impl Turn<'_> {
+    /// Waits until the request may be sent, and not before `not_before`: it
+    /// is next up, and the time since the last request started is the least
+    /// allowed. Out of line again once this returns, while it is sent.
+    async fn wait(&self, not_before: Instant) {
+        let client = self.client;
+        lock(&client.slots).waiting.insert(self.place, not_before);
+        // Those first in line may be behind this one now.
+        client.turn.notify_waiters();
+        loop {
+            let changed = client.turn.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let wake = {
+                let mut slots = lock(&client.slots);
+                let now = Instant::now();
+                match slots.next_up(now) {
+                    Some(place) if place == self.place && now >= slots.next => {
+                        slots.next = now + client.min_interval();
+                        slots.waiting.remove(&self.place);
+                        drop(slots);
+                        client.turn.notify_waiters();
+                        return;
+                    }
+                    Some(place) if place == self.place => Some(slots.next),
+                    // Another goes first, and says so when it has; but who
+                    // that is changes as those waiting to be tried again
+                    // may be, this one among them.
+                    _ => slots
+                        .waiting
+                        .values()
+                        .filter(|at| **at > now)
+                        .min()
+                        .map(|at| slots.next.max(*at)),
+                }
+            };
+            match wake {
+                Some(wake) => tokio::select! {
+                    () = tokio::time::sleep_until(wake) => {}
+                    () = &mut changed => {}
+                },
+                None => changed.await,
+            }
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if lock(&self.client.slots)
+            .waiting
+            .remove(&self.place)
+            .is_some()
+        {
+            self.client.turn.notify_waiters();
+        }
     }
 }
 
@@ -769,5 +934,167 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
         client.wait_for_slot().await;
         assert_eq!(start.elapsed(), Duration::from_secs(7));
+    }
+
+    /// When each of `requests` got its turn, from `start`, as each started
+    /// waiting in that order, a little apart.
+    async fn turns(
+        client: &std::sync::Arc<MusicBrainz>,
+        requests: &[(&'static str, Urgency)],
+    ) -> Vec<(&'static str, Duration)> {
+        let start = Instant::now();
+        let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut waiting = Vec::new();
+        for (name, urgency) in requests {
+            let (client, turns, name) = (
+                std::sync::Arc::clone(client),
+                std::sync::Arc::clone(&turns),
+                *name,
+            );
+            let wait = async move {
+                client.wait_for_slot().await;
+                lock(&turns).push((name, start.elapsed()));
+            };
+            waiting.push(tokio::spawn(URGENCY.scope(*urgency, wait)));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for request in waiting {
+            request.await.unwrap();
+        }
+        let turns = lock(&turns).clone();
+        turns
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_people_wait_on_goes_before_what_is_done_in_the_background() {
+        let client = std::sync::Arc::new(
+            MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap(),
+        );
+        // Someone has just asked.
+        client.wait_for_slot().await;
+
+        let order = turns(
+            &client,
+            &[
+                ("photo", Urgency::Background),
+                ("refresh", Urgency::Background),
+                ("search", Urgency::Waited),
+                ("next page", Urgency::Waited),
+            ],
+        )
+        .await;
+
+        let order: Vec<(&str, u64)> = order
+            .into_iter()
+            .map(|(name, at)| (name, at.as_secs()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("search", 1),
+                ("next page", 2),
+                ("photo", 3),
+                ("refresh", 4)
+            ],
+        );
+    }
+
+    /// Waits for a turn not before `after` from `start`, as a request
+    /// MusicBrainz turned away does, and says when it came.
+    fn tried_again(
+        client: &std::sync::Arc<MusicBrainz>,
+        start: Instant,
+        after: Duration,
+    ) -> tokio::task::JoinHandle<Duration> {
+        let client = std::sync::Arc::clone(client);
+        tokio::spawn(async move {
+            client.join_line().wait(start + after).await;
+            start.elapsed()
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_in_the_background_waits_for_a_search_to_be_tried_again() {
+        let client = std::sync::Arc::new(
+            MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap(),
+        );
+        let start = Instant::now();
+        client.wait_for_slot().await;
+
+        let search = tried_again(&client, start, Duration::from_millis(1500));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let photo = {
+            let client = std::sync::Arc::clone(&client);
+            tokio::spawn(URGENCY.scope(Urgency::Background, async move {
+                client.wait_for_slot().await;
+                start.elapsed()
+            }))
+        };
+
+        assert_eq!(search.await.unwrap(), Duration::from_millis(1500));
+        assert_eq!(photo.await.unwrap(), Duration::from_millis(2500));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_search_waiting_to_be_tried_again_lets_another_go_first() {
+        let client = std::sync::Arc::new(
+            MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap(),
+        );
+        let start = Instant::now();
+        client.wait_for_slot().await;
+
+        let again = tried_again(&client, start, Duration::from_secs(3));
+        let other = tried_again(&client, start, Duration::ZERO);
+
+        assert_eq!(other.await.unwrap(), Duration::from_secs(1));
+        assert_eq!(again.await.unwrap(), Duration::from_secs(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_search_goes_once_it_may_be_tried_again_whoever_was_next() {
+        let client = std::sync::Arc::new(
+            MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap(),
+        );
+        let start = Instant::now();
+        client.wait_for_slot().await;
+
+        let again = tried_again(&client, start, Duration::from_millis(1500));
+        let first = tried_again(&client, start, Duration::ZERO);
+        let second = tried_again(&client, start, Duration::ZERO);
+        let turns = tokio::time::timeout(Duration::from_secs(10), async {
+            (
+                again.await.unwrap(),
+                first.await.unwrap(),
+                second.await.unwrap(),
+            )
+        })
+        .await
+        .expect("each gets a turn");
+
+        let seconds = |at: Duration| at.as_secs_f64();
+        assert_eq!(
+            (seconds(turns.0), seconds(turns.1), seconds(turns.2)),
+            (2.0, 1.0, 3.0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_given_up_leaves_its_turn_to_the_next() {
+        let client = std::sync::Arc::new(
+            MusicBrainz::new("http://localhost", "test", Pacing::default()).unwrap(),
+        );
+        let start = Instant::now();
+        client.wait_for_slot().await;
+
+        // A search dropped while it waits, as when nobody wants it any more.
+        let dropped = {
+            let client = std::sync::Arc::clone(&client);
+            tokio::spawn(async move { client.wait_for_slot().await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        dropped.abort();
+
+        client.wait_for_slot().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
     }
 }

@@ -190,9 +190,11 @@ can use that service's page. Local-only and offline views use library albums.
 ## Finding and adding music
 
 Search waits 600 ms after typing stops. A single letter requires Enter.
-Enter also starts longer searches immediately. Opening a result preserves
-the search when returning. Recent queries come from submitted searches
-and selected results. They clear on sign-out.
+Enter also starts longer searches immediately. Typing on to other words
+calls off what is still being found for the earlier ones; what was found
+is kept. **All** asks for artists, then songs, then albums. Opening a
+result preserves the search when returning. Recent queries come from
+submitted searches and selected results. They clear on sign-out.
 
 **All** shows a top match, songs, albums and artists. Select **Playlists**
 to search YouTube Music playlists. See [search ranking](catalog.md#search).

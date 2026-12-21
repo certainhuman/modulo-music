@@ -76,10 +76,11 @@ void main() {
       await tester.pumpAndSettle();
       await _search(tester, 'radiohead');
 
+      // The top result and the songs first, the albums' shelf last.
       expect(app.server.searches, [
-        'albums: radiohead',
-        'tracks: radiohead',
         'artists: radiohead',
+        'tracks: radiohead',
+        'albums: radiohead',
       ]);
       // An artist of just that name is the top result.
       expect(find.text('Top result'), findsOneWidget);

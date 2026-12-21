@@ -58,7 +58,7 @@ class Search extends Notifier<SearchRequest> {
                 .of(Destination.search)
                 .isEmpty) {
           _entered = null;
-          state = const SearchRequest();
+          _show(const SearchRequest());
         }
       })
       // Something found was opened: the words found what was wanted, and
@@ -89,7 +89,7 @@ class Search extends Notifier<SearchRequest> {
       ref.invalidate(playlistSearchProvider(words));
     }
     _entered = words;
-    state = SearchRequest(text: words, kind: state.kind);
+    _show(SearchRequest(text: words, kind: state.kind));
     ref.read(recentSearchesProvider.notifier).remember(words);
   }
 
@@ -100,18 +100,38 @@ class Search extends Notifier<SearchRequest> {
     final words = text.trim();
     if (words.isEmpty) return clear();
     if (words != state.text) {
-      state = SearchRequest(text: words, kind: state.kind);
+      _show(SearchRequest(text: words, kind: state.kind));
     }
   }
 
   /// Forgets the words searched for, and what they found.
   void clear() {
     _entered = null;
-    state = SearchRequest(kind: state.kind);
+    _show(SearchRequest(kind: state.kind));
   }
 
   void show(SearchKind kind) =>
       state = SearchRequest(text: state.text, kind: kind);
+
+  /// Searches as [next] says. What is still being found for other words
+  /// than those searched for before is called off, so that the server stops
+  /// asking MusicBrainz for it, one question a second, and gets on to these.
+  /// What was found is kept.
+  void _show(SearchRequest next) {
+    final before = state.text;
+    state = next;
+    if (before.isEmpty || before == next.text) return;
+    for (final search in <FutureProvider<Object?>>[
+      albumSearchProvider(before),
+      trackSearchProvider(before),
+      artistSearchProvider(before),
+      playlistSearchProvider(before),
+    ]) {
+      if (ref.read(search.exists) && ref.read(search).isLoading) {
+        ref.invalidate(search);
+      }
+    }
+  }
 }
 
 final searchProvider = NotifierProvider<Search, SearchRequest>(Search.new);
@@ -192,27 +212,55 @@ final recentSearchesProvider = NotifierProvider<RecentSearches, List<String>>(
 // Results are kept for as long as the sign-in lasts, so that switching
 // between albums and songs, or leaving the section and coming back, does not
 // ask MusicBrainz for the same thing twice. It answers slowly, and the server
-// may ask it only one question a second.
+// may ask it only one question a second. What is still being found for words
+// no longer searched for is called off: see [Search].
+
+/// Asks for a search's results with [ask], and stops asking once the
+/// search is called off.
+Future<T> _searched<T>(Ref ref, Future<T> Function(Future<void> callOff) ask) {
+  final callOff = Completer<void>();
+  ref.onDispose(() {
+    if (!callOff.isCompleted) callOff.complete();
+  });
+  return ask(callOff.future);
+}
 
 final albumSearchProvider =
     FutureProvider.family<SearchResults<AlbumSearchResult>, String>(
-      (ref, text) => ref.watch(serverApiProvider).searchAlbums(text),
+      (ref, text) => _searched(
+        ref,
+        (callOff) =>
+            ref.watch(serverApiProvider).searchAlbums(text, callOff: callOff),
+      ),
     );
 
 final trackSearchProvider =
     FutureProvider.family<SearchResults<TrackSearchResult>, String>(
-      (ref, text) => ref.watch(serverApiProvider).searchTracks(text),
+      (ref, text) => _searched(
+        ref,
+        (callOff) =>
+            ref.watch(serverApiProvider).searchTracks(text, callOff: callOff),
+      ),
     );
 
 final artistSearchProvider =
     FutureProvider.family<SearchResults<ArtistSearchResult>, String>(
-      (ref, text) => ref.watch(serverApiProvider).searchArtists(text),
+      (ref, text) => _searched(
+        ref,
+        (callOff) =>
+            ref.watch(serverApiProvider).searchArtists(text, callOff: callOff),
+      ),
     );
 
 /// YouTube Music's playlists, asked for only once their tab is shown.
 final playlistSearchProvider =
     FutureProvider.family<SearchResults<YoutubeMusicPlaylist>, String>(
-      (ref, text) => ref.watch(serverApiProvider).searchPlaylists(text),
+      (ref, text) => _searched(
+        ref,
+        (callOff) => ref
+            .watch(serverApiProvider)
+            .searchPlaylists(text, callOff: callOff),
+      ),
     );
 
 /// Where adding an album to the library has got to.

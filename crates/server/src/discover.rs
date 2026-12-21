@@ -502,7 +502,8 @@ impl Discovery {
     pub fn start(self: Arc<Self>) {
         tokio::spawn(async move {
             loop {
-                match self.run_round().await {
+                // Behind whatever people wait on MusicBrainz for.
+                match crate::musicbrainz::in_background(self.run_round()).await {
                     Ok(round) if round != Round::default() => {
                         tracing::info!(?round, "fetched what recommendations draw on");
                     }

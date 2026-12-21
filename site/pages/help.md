@@ -45,8 +45,10 @@
 
 ??? question "Search is slow"
     One search may need several MusicBrainz requests. Modulo normally
-    spaces them a second apart. Set **Administration → Contact**. If you
-    run a MusicBrainz mirror, configure it under **Metadata sources**.
+    spaces them a second apart. When MusicBrainz is busy, it turns many
+    away and each is asked again, so a search can take ten seconds or more.
+    Set **Administration → Contact**. If you run a MusicBrainz mirror,
+    configure it under **Metadata sources**.
 
 ??? question "Playback won't move to my phone or browser"
     Open Modulo on the destination phone and try again. If a browser

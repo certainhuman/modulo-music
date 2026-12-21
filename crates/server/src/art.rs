@@ -47,8 +47,9 @@ const RETRY_MISSING_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// What could not be reached is not asked again for this long.
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Requests to the Cover Art Archive at once. It sets no rate limit but
-/// can answer 503.
-const COVER_ART_AT_ONCE: usize = 4;
+/// can answer 503. Each takes seconds, mostly waiting on the Internet
+/// Archive, which keeps the pictures; eight is a shelf of search results.
+const COVER_ART_AT_ONCE: usize = 8;
 /// Wikimedia asks for no more than two at once.
 const WIKIMEDIA_AT_ONCE: usize = 2;
 /// Artist lookups waiting in MusicBrainz's one-a-second queue at once, so
@@ -884,7 +885,9 @@ impl Art {
                 .acquire()
                 .await
                 .map_err(|error| error.to_string())?;
-            match self.musicbrainz.artist(artist).await {
+            // A picture waits for MusicBrainz's answers that people wait on,
+            // as to a search whose results it goes with.
+            match musicbrainz::in_background(self.musicbrainz.artist(artist)).await {
                 Ok(lookup) => lookup,
                 Err(musicbrainz::Error::NotFound) => return Ok(None),
                 Err(error) => return Err(error.to_string()),

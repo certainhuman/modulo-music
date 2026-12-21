@@ -202,6 +202,11 @@ impl Importer {
     /// those a list names first, then makes each list that is all here and
     /// settled. Returns when nothing waits, or with why it could not go on.
     pub async fn work(&self) -> Result<(), WorkError> {
+        // A search, or an album someone adds, goes before the next song.
+        crate::musicbrainz::in_background(self.work_through()).await
+    }
+
+    async fn work_through(&self) -> Result<(), WorkError> {
         sqlx::query(
             "UPDATE account_import SET state = 'matching'
              WHERE state = 'receiving' AND created_at < ?",

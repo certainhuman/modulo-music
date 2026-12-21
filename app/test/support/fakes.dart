@@ -946,6 +946,12 @@ class FakeServer {
   /// turns the server away.
   bool musicBrainzBusy = false;
 
+  /// When set, searches are not answered until this completes.
+  Completer<void>? holdSearches;
+
+  /// The requests the app called off before they were answered, in order.
+  final calledOff = <Uri>[];
+
   /// When set, adding a recording as a song as it plays fails as it would
   /// with MusicBrainz busy, and nothing else does.
   bool listenBusy = false;
@@ -2746,7 +2752,9 @@ class FakeServer {
     return _json({'token': token, 'user': account.toJson()});
   }
 
-  late final http.Client client = MockClient((request) async {
+  late final http.Client client = _CallingOff(_answering, calledOff);
+
+  late final http.Client _answering = MockClient((request) async {
     requests.add(request.url);
     if (unreachable) throw http.ClientException('Connection refused');
 
@@ -3666,10 +3674,13 @@ class FakeServer {
         if (track == null) return _error(404, 'not_found', 'no such track');
         return _json(track);
       case ('GET', ['api', 'v1', 'metadata', 'albums']):
+        await holdSearches?.future;
         return _search('albums', request.url, 'search_albums.json');
       case ('GET', ['api', 'v1', 'metadata', 'tracks']):
+        await holdSearches?.future;
         return _search('tracks', request.url, 'search_tracks.json');
       case ('GET', ['api', 'v1', 'metadata', 'artists']):
+        await holdSearches?.future;
         return _search('artists', request.url, 'search_artists.json');
       case ('GET', ['api', 'v1', 'metadata', 'playlists']):
         searches.add('playlists: ${request.url.queryParameters['q']}');
@@ -4855,5 +4866,46 @@ class FakeNetwork {
       },
     );
     return one.stream;
+  }
+}
+
+/// Lets the app call off a request as a real client does, noting each one
+/// called off before it was answered in [calledOff]: a [MockClient] alone
+/// answers it all the same.
+class _CallingOff extends http.BaseClient {
+  _CallingOff(this._client, this.calledOff);
+
+  final http.Client _client;
+  final List<Uri> calledOff;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final answer = _client.send(request);
+    if (request case http.Abortable(:final abortTrigger?)) {
+      return _either(request.url, answer, abortTrigger);
+    }
+    return answer;
+  }
+
+  Future<http.StreamedResponse> _either(
+    Uri url,
+    Future<http.StreamedResponse> answer,
+    Future<void> trigger,
+  ) {
+    final done = Completer<http.StreamedResponse>();
+    answer.then(
+      (response) {
+        if (!done.isCompleted) done.complete(response);
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      },
+    );
+    trigger.then((_) {
+      if (done.isCompleted) return;
+      calledOff.add(url);
+      done.completeError(http.RequestAbortedException(url));
+    });
+    return done.future;
   }
 }

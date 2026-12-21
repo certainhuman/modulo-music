@@ -371,7 +371,8 @@ impl Server {
             let db = state.db.clone();
             let musicbrainz = Arc::clone(&state.musicbrainz);
             tokio::spawn(async move {
-                match crate::catalog::import::fill_in_lone_albums(&db, &musicbrainz).await {
+                let filling = crate::catalog::import::fill_in_lone_albums(&db, &musicbrainz);
+                match crate::musicbrainz::in_background(filling).await {
                     Ok(0) => {}
                     Ok(found) => {
                         tracing::info!(found, "found the albums of songs added on their own");

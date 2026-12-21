@@ -21,7 +21,7 @@ request without a valid session can return HTTP 401.
 An unknown route returns 404 `not_found`. A 409 indicates a conflict such
 as `username_taken`. On 429, wait for `Retry-After` before retrying. A 503
 can identify a temporary upstream failure, such as `musicbrainz_busy` after
-the server retries a busy MusicBrainz service up to four times.
+the server retries a busy MusicBrainz service up to nine times.
 
 ## Authentication and capabilities
 

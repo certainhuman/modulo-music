@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::support::{ALBUM, RECORDING, UNKNOWN, client, not_found, recorded};
 use modulo_server::musicbrainz::model::display_credit;
-use modulo_server::musicbrainz::{Error, Matching, MusicBrainz, Pacing};
+use modulo_server::musicbrainz::{Error, Matching, MusicBrainz, Pacing, in_background};
 use serde_json::json;
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path, query_param};
@@ -151,6 +151,23 @@ async fn a_search_with_few_enough_matches_is_fetched_whole() {
     assert!(found.complete);
     assert_eq!(found.items.len(), 250);
     assert_eq!(found.items[249].title, "Album 249");
+}
+
+#[tokio::test]
+async fn the_rest_of_a_search_is_asked_for_at_once() {
+    // Each later page waits for its turn alone, not for the one before it
+    // to arrive.
+    let server = MockServer::start().await;
+    let slow = Duration::from_millis(800);
+    mount_page(&server, 0, album_page(250, 0, 100), 1).await;
+    mount_page(&server, 100, album_page(250, 100, 100).set_delay(slow), 1).await;
+    mount_page(&server, 200, album_page(250, 200, 50).set_delay(slow), 1).await;
+
+    let started = std::time::Instant::now();
+    let found = client(&server).search_albums("ok computer").await.unwrap();
+
+    assert_eq!(found.items.len(), 250);
+    assert!(started.elapsed() < slow * 2, "took {:?}", started.elapsed());
 }
 
 #[tokio::test]
@@ -304,7 +321,21 @@ async fn a_busy_answer_is_retried_until_it_succeeds() {
 }
 
 #[tokio::test]
-async fn a_persistently_busy_service_gives_up_after_five_attempts() {
+async fn a_persistently_busy_service_gives_up_after_ten_attempts() {
+    let server = MockServer::start().await;
+    Mock::given(path(format!("/ws/2/recording/{RECORDING}")))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(10)
+        .mount(&server)
+        .await;
+
+    let error = client(&server).recording(id(RECORDING)).await.unwrap_err();
+
+    assert!(matches!(error, Error::Busy), "{error:?}");
+}
+
+#[tokio::test]
+async fn in_the_background_a_busy_service_is_given_up_on_after_five_attempts() {
     let server = MockServer::start().await;
     Mock::given(path(format!("/ws/2/recording/{RECORDING}")))
         .respond_with(ResponseTemplate::new(503))
@@ -312,7 +343,10 @@ async fn a_persistently_busy_service_gives_up_after_five_attempts() {
         .mount(&server)
         .await;
 
-    let error = client(&server).recording(id(RECORDING)).await.unwrap_err();
+    let client = client(&server);
+    let error = in_background(client.recording(id(RECORDING)))
+        .await
+        .unwrap_err();
 
     assert!(matches!(error, Error::Busy), "{error:?}");
 }

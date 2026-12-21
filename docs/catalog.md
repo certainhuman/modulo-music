@@ -11,7 +11,18 @@ catalog before the server has its audio. See [audio sources](sources.md).
 | Candidate selection | Ask MusicBrainz for official releases matching every query word in the title or artist, in any order. If none match, try MusicBrainz's broader search. Spelling errors are left unchanged. |
 | Deduplication | Group albums by release group and songs by recording. Compare additional YouTube Music results with these matches. |
 | Ranking | Score title or artist coverage and the number of releases associated with the result. A recording points to its earliest official studio album, then an EP, single or compilation if needed. |
-| Limits | Fetch up to 300 matches in pages of 100. If more than 300 match, rank only the first 100 and return `partial: true`. Add the artist's name to narrow the search. |
+| Limits | Fetch up to 300 matches in pages of 100, asking for the second and third pages together. If more than 300 match, rank only the first 100 and return `partial: true`. Add the artist's name to narrow the search. |
+
+The server asks MusicBrainz one question at a time, at the pace it allows
+(once a second for the public service). Questions people wait on, such as
+searches, album previews and adding an album, go first. Artist photo
+lookups, imported listening history, recommendations, followed artists'
+releases and finding the albums of songs added on their own wait until
+none of those is waiting. When MusicBrainz is busy it turns many questions
+away; the server asks again up to nine times for what people wait on, and
+four for the rest, keeping each question's place in line meanwhile. A
+search the app drops, as when typing goes on to other words, leaves the
+line at once.
 
 ### Songs from YouTube Music
 
@@ -136,7 +147,7 @@ a freely licensed lead photo on the associated Wikipedia page. Sizes are
 250, 500 and 960 pixels. Display the Wikimedia credit supplied in
 [the response header](api.md#pictures).
 
-Allow four concurrent Cover Art Archive requests, two Wikimedia requests
+Allow eight concurrent Cover Art Archive requests, two Wikimedia requests
 and one queued MusicBrainz artist lookup for photos. Cache missing art
 for a month and temporary errors for five minutes.
 

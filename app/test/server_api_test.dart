@@ -308,6 +308,25 @@ void main() {
     );
   });
 
+  test('a search called off is not taken for the server being away', () async {
+    final server = FakeServer()..holdSearches = Completer<void>();
+    var unreachable = false;
+    final api = ServerApi(
+      baseUrl: _base,
+      client: server.client,
+      token: FakeServer.adminToken,
+      onUnreachable: (_) => unreachable = true,
+    );
+    final callOff = Completer<void>();
+
+    final searching = api.searchTracks('karma police', callOff: callOff.future);
+    callOff.complete();
+
+    await expectLater(searching, throwsA(isA<RequestCalledOffException>()));
+    expect(unreachable, isFalse);
+    expect(server.calledOff.single.queryParameters['q'], 'karma police');
+  });
+
   group('finding music to add', () {
     late FakeServer server;
     late ServerApi api;

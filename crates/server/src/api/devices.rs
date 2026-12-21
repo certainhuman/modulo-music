@@ -18,7 +18,9 @@ use super::auth::SignedInByCookie;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::{self, CurrentSession};
-use crate::devices::{ConnectionId, DeviceView, Forgot, Outgoing, PartyMode, PlayerState, Refused};
+use crate::devices::{
+    Caught, ConnectionId, DeviceView, Forgot, Outgoing, PartyMode, PlayerState, Refused,
+};
 
 /// The largest frame a device may send: a long queue, with room to spare.
 const MAX_FRAME: usize = 1 << 20;
@@ -169,6 +171,10 @@ struct Hello {
     #[serde(rename = "type")]
     kind: String,
     platform: Option<String>,
+    /// Where the device was up to with the changes to what the account
+    /// keeps, as its last connection was told: what it missed since is in
+    /// the welcome.
+    changes_since: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,9 +210,15 @@ async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket, ba
             return;
         }
     };
-    let (connection, mut outbox) = match state
+    let (connection, mut outbox, caught) = match state
         .devices
-        .connect(account, device, &name, platform)
+        .connect_since(
+            account,
+            device,
+            &name,
+            platform,
+            hello.changes_since.as_deref(),
+        )
         .await
     {
         Ok(connected) => connected,
@@ -221,6 +233,7 @@ async fn run(state: AppState, session: CurrentSession, mut socket: WebSocket, ba
         &state,
         &session,
         connection,
+        &caught,
         &base,
         &mut socket,
         &mut outbox,
@@ -252,13 +265,14 @@ async fn serve(
     state: &AppState,
     session: &CurrentSession,
     connection: ConnectionId,
+    caught: &Caught,
     base: &str,
     socket: &mut WebSocket,
     outbox: &mut tokio::sync::mpsc::Receiver<Outgoing>,
 ) -> Ended {
     let account = session.user.id;
     let device = session.id;
-    match state.devices.welcome(account, device).await {
+    match state.devices.welcome(account, device, caught).await {
         Ok(welcome) => {
             if socket.send(Message::Text(welcome.into())).await.is_err() {
                 return Ended::Closed;

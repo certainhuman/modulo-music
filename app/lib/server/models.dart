@@ -1476,6 +1476,7 @@ class Capabilities {
     this.imports = false,
     this.listening = false,
     this.years = false,
+    this.changes = false,
   });
 
   factory Capabilities.fromJson(Json json) => Capabilities(
@@ -1486,6 +1487,7 @@ class Capabilities {
     imports: json['imports'] as bool? ?? false,
     listening: json['listening'] as bool? ?? false,
     years: json['years'] as bool? ?? false,
+    changes: json['changes'] as bool? ?? false,
   );
 
   /// Whether tracks without audio play by streaming them from a source.
@@ -1513,6 +1515,11 @@ class Capabilities {
   /// Whether it looks back at each of the signed-in person's years once it
   /// is over.
   final bool years;
+
+  /// Whether the devices channel tells of changes made elsewhere to the
+  /// favorites, library, playlists, collections and pins, and of those
+  /// missed while it was closed.
+  final bool changes;
 }
 
 /// A moment the server gives in milliseconds.

@@ -36,6 +36,10 @@ the ones you follow.
 - Choose **Pin to sidebar** from an album, playlist, artist or collection
   menu to keep a shortcut on desktop. Your pins sync across devices.
   **Unpin from sidebar** removes the shortcut.
+- What you change on one device, such as a favorite, an album added or a
+  playlist edited, shows on your other signed-in devices right away. So
+  do changes others make to playlists and collections shared with you. A
+  phone that was asleep or offline catches up when it reconnects.
 
 ## Search online
 

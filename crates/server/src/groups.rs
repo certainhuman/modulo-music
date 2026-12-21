@@ -598,6 +598,20 @@ pub async fn change(
     summary(db, account, group).await
 }
 
+/// Every account that can see the collection: its owner, and those whose
+/// level, or everyone's, lets them. None if there is no such collection.
+pub async fn audience(db: &SqlitePool, group: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT a.id FROM account a
+         JOIN collection c ON c.id = ?
+         LEFT JOIN collection_share s ON s.collection_id = c.id AND s.account_id = a.id
+         WHERE c.account_id = a.id OR COALESCE(s.level, c.everyone) > 0",
+    )
+    .bind(group)
+    .fetch_all(db)
+    .await
+}
+
 /// Deletes one of the account's own collections. What was in it stays as
 /// it was.
 pub async fn delete(db: &SqlitePool, account: Uuid, group: Uuid) -> Result<(), GroupError> {

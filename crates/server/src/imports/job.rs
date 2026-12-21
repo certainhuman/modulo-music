@@ -7,7 +7,8 @@
 //! every other time MusicBrainz may be asked, so that searches people make
 //! meanwhile are not kept waiting behind an import of thousands of songs.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -19,6 +20,7 @@ use super::matching::{self, Named, Rule};
 use crate::catalog::import::{self, ImportError};
 use crate::catalog::store;
 use crate::collections::{self, NameError};
+use crate::devices::{Change, Devices};
 use crate::fetch::ytdlp::is_video_id;
 use crate::library;
 use crate::links::{self, LinkError, LinkPreview, LinkTrack, Links};
@@ -35,6 +37,10 @@ const PAUSE_AFTER_TROUBLE: Duration = Duration::from_secs(60);
 /// after this long, in seconds, so that what did arrive is not held
 /// forever.
 const STALE_AFTER: i64 = 24 * 60 * 60;
+
+/// How often devices are told of albums put in a library as they are
+/// found: rather than once for each, which come every second or two.
+const TELL_ALBUMS_EVERY: Duration = Duration::from_secs(10);
 
 /// Why the work could not go on for now. What is wrong with one song or
 /// one list is not such a reason: that song or list is left unfound.
@@ -141,6 +147,8 @@ pub struct Importer {
     wake: Notify,
     /// When this last asked MusicBrainz.
     asked: Mutex<Option<Instant>>,
+    /// Told of what each import makes, for each account's devices.
+    devices: OnceLock<Arc<Devices>>,
 }
 
 impl Importer {
@@ -151,6 +159,19 @@ impl Importer {
             links,
             wake: Notify::new(),
             asked: Mutex::new(None),
+            devices: OnceLock::new(),
+        }
+    }
+
+    /// Has the devices of whoever imported told of the favorites,
+    /// playlists, albums and artists made of it. Only the first call counts.
+    pub fn tell(&self, devices: Arc<Devices>) {
+        let _ = self.devices.set(devices);
+    }
+
+    fn changed(&self, account: Uuid, change: Change) {
+        if let Some(devices) = self.devices.get() {
+            devices.changed([account], None, change);
         }
     }
 
@@ -191,8 +212,26 @@ impl Importer {
         while let Some((song, listed)) = self.next_song().await? {
             self.settle(&song, listed).await?;
         }
+        // The accounts albums were put in the library of, since they were
+        // last told.
+        let mut gained = HashSet::new();
+        let mut told = Instant::now();
         while let Some(album) = self.next_album().await? {
-            self.settle_album(album).await?;
+            let account = album.4;
+            let settled = self.settle_album(album).await;
+            if matches!(settled, Ok(true)) {
+                gained.insert(account);
+            }
+            if settled.is_err() || told.elapsed() >= TELL_ALBUMS_EVERY {
+                for account in gained.drain() {
+                    self.changed(account, Change::Library);
+                }
+                told = Instant::now();
+            }
+            settled?;
+        }
+        for account in gained {
+            self.changed(account, Change::Library);
         }
         self.make_lists().await?;
         sqlx::query(
@@ -483,11 +522,12 @@ impl Importer {
 
     /// Looks for one album: in the catalog, then on MusicBrainz, from where
     /// it is brought in. One found is put in the person's library at once,
-    /// which is all an album in a list comes to, and what keeps it.
+    /// which is all an album in a list comes to, and what keeps it. Says
+    /// whether one was.
     async fn settle_album(
         &self,
         (list, position, title, artist, account): (Uuid, i64, String, String, Uuid),
-    ) -> Result<(), WorkError> {
+    ) -> Result<bool, WorkError> {
         let mut album = catalog_album(&self.db, &title, &artist).await?;
         if album.is_none() {
             self.pace().await;
@@ -522,7 +562,7 @@ impl Importer {
         .bind(position)
         .execute(&self.db)
         .await?;
-        Ok(())
+        Ok(album.is_some())
     }
 
     /// Makes each list that is all here and whose every item is settled.
@@ -541,21 +581,30 @@ impl Importer {
             if !self.settled(list, import, &kind).await? {
                 continue;
             }
-            match kind.as_str() {
-                "playlist" => {
-                    self.make_playlist(list, import, account, name.as_deref(), &service, playlist)
-                        .await?;
+            let made = match kind.as_str() {
+                "playlist" => self
+                    .make_playlist(list, import, account, name.as_deref(), &service, playlist)
+                    .await?
+                    .map(Change::Playlist),
+                "liked" => {
+                    self.make_favorites(list, account).await?;
+                    Some(Change::Favorites)
                 }
-                "liked" => self.make_favorites(list, account).await?,
-                "artists" => self.follow_artists(list, import, account).await?,
+                "artists" => {
+                    self.follow_artists(list, import, account).await?;
+                    Some(Change::Library)
+                }
                 // An album was put in the library as it was found.
-                _ => {}
-            }
+                _ => None,
+            };
             sqlx::query("UPDATE imported_list SET made_at = ? WHERE id = ?")
                 .bind(unix_secs())
                 .bind(list)
                 .execute(&self.db)
                 .await?;
+            if let Some(change) = made {
+                self.changed(account, change);
+            }
         }
         Ok(())
     }
@@ -636,10 +685,10 @@ impl Importer {
         name: Option<&str>,
         service: &str,
         begun: Option<Uuid>,
-    ) -> Result<(), WorkError> {
+    ) -> Result<Option<Uuid>, WorkError> {
         let songs = self.found_songs(list).await?;
         if songs.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let earlier: Option<Uuid> = match begun {
             // Begun before the server stopped: gone on with.
@@ -677,7 +726,7 @@ impl Importer {
                     Err(NameError::Database(error)) => return Err(error.into()),
                     Err(error) => {
                         tracing::info!(%error, "could not name a playlist an import carries");
-                        return Ok(());
+                        return Ok(None);
                     }
                 }
             }
@@ -721,7 +770,7 @@ impl Importer {
             place += 1;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(Some(playlist))
     }
 
     /// Makes favorites of the liked songs found, each from when the export

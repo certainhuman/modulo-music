@@ -3224,6 +3224,7 @@ class FakeServer {
           if (importsAvailable) 'imports': true,
           if (listeningAvailable) 'listening': true,
           if (listeningAvailable && yearsAvailable) 'years': true,
+          if (devices.tellsOfChanges) 'changes': true,
         });
       case ('GET', ['api', 'v1', 'me', 'years']) when yearsAvailable:
         yearsAsked.add(('GET', request.url));
@@ -4302,6 +4303,59 @@ class FakeDeviceHub {
   /// Without one it is a server from before commands were dated.
   DateTime Function()? clock;
 
+  /// Whether the server tells of changes made elsewhere to the library, as
+  /// servers from before did not.
+  bool tellsOfChanges = true;
+
+  /// Tells this run of the server from others, as where the changes are up
+  /// to does: a server started again can't say what was missed.
+  String run = 'first';
+
+  /// The changes made elsewhere, in order, as `changed` frames name them.
+  final _changes = <Map<String, dynamic>>[];
+
+  /// Where the changes are up to, as the server says it.
+  String get changesAt => '$run.${_changes.length}';
+
+  /// Something changed elsewhere: [what], with the [id] of a playlist or
+  /// collection. The app is told at once if it is connected, and as it
+  /// connects again otherwise, if it says where it was up to.
+  void changed(String what, [String? id]) {
+    if (!tellsOfChanges) return;
+    _changes.add({'what': what, 'id': ?id});
+    channel?.receive({
+      'type': 'changed',
+      'what': what,
+      'id': ?id,
+      'at': changesAt,
+    });
+  }
+
+  /// The welcome's `changes`, for an app that says it was up to [since].
+  Map<String, dynamic> _caught(Object? since) {
+    final caught = <String, dynamic>{'at': changesAt};
+    if (since is! String) return caught;
+    final from = switch (since.split('.')) {
+      [final sinceRun, final number] when sinceRun == run => int.tryParse(
+        number,
+      ),
+      _ => null,
+    };
+    if (from == null || from > _changes.length) {
+      return caught..['everything'] = true;
+    }
+    final missed = <Map<String, dynamic>>[];
+    for (final change in _changes.skip(from)) {
+      if (!missed.any(
+        (other) =>
+            other['what'] == change['what'] && other['id'] == change['id'],
+      )) {
+        missed.add(change);
+      }
+    }
+    return caught..['missed'] = missed;
+  }
+
   /// What the app said it plays, latest last.
   List<Map<String, dynamic>> get states => [
     for (final frame in sent)
@@ -4604,6 +4658,8 @@ class FakeSyncChannel implements SyncChannel {
             ..._hub.others.values,
           ],
           'party': _hub.party,
+          if (_hub.tellsOfChanges)
+            'changes': _hub._caught(decoded['changes_since']),
         });
       case 'state':
         final state = decoded['state'] as Map<String, dynamic>;

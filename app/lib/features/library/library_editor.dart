@@ -22,6 +22,13 @@ class LibraryChanges extends Notifier<Map<String, bool>> {
 
   void mark(String albumId, {required bool inLibrary}) =>
       state = {...state, albumId: inLibrary};
+
+  /// Lets go of [marks], as the library fetched since has them: what was
+  /// changed elsewhere after counts then. Those marked again since stay.
+  void forget(Map<String, bool> marks) => state = {
+    for (final MapEntry(key: id, value: inLibrary) in state.entries)
+      if (marks[id] != inLibrary) id: inLibrary,
+  };
 }
 
 final libraryChangesProvider =

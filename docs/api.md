@@ -56,6 +56,9 @@ when requesting a cookie and on state changes authenticated by cookie.
 `GET /me/songs/page` and `top_songs` adds `order=plays`. `play_details`
 covers play updates, extra fields and skips. `imports`, `listening` and
 `years` cover imports, listening summaries (including `heard`) and annual reviews.
+`changes` means the devices WebSocket tells each device of
+[library changes](devices.md#library-changes) made elsewhere, and of those
+it missed.
 
 ## Devices
 
@@ -63,7 +66,7 @@ covers play updates, extra fields and skips. `imports`, `listening` and
 |---|---|
 | `GET /devices` | Lists online devices and devices with saved playback state. `this_device` identifies the caller. |
 | `PUT /devices/this` | Renames this device. Send `{"name":"Kitchen"}`. |
-| `GET /devices/connect` | Opens the [WebSocket](devices.md#the-connection) for playback state, commands and parties. |
+| `GET /devices/connect` | Opens the [WebSocket](devices.md#the-connection) for playback state, commands, parties and library changes. |
 | `DELETE /devices/{id}` | Forgets an offline device's state and ends its party. The session stays valid. Returns 409 `device_online` for an online device or 404 for another account's device. |
 
 Each device includes `id`, `name`, `platform`, `online` and `updated_ms_ago`.

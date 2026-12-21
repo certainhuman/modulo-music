@@ -206,7 +206,15 @@ pub async fn playlist(
     )
     .await?
     {
-        Some(playlist) => Ok(Json(Made { playlist })),
+        Some(playlist) => {
+            // Made now, or there already: told either way.
+            super::changed::own(
+                &state,
+                &session,
+                crate::devices::Change::Playlist(playlist.id),
+            );
+            Ok(Json(Made { playlist }))
+        }
         None => Err(NO_YEAR),
     }
 }

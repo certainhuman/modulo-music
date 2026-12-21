@@ -16,11 +16,13 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::changed;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
 use crate::catalog::store;
 use crate::collections::{self, Added as AddedToPlaylist, AlbumRef, Cover, ListedTrack, Playlist};
+use crate::devices::Change;
 use crate::fetch::upgrade::Offer;
 use crate::fetch::ytdlp;
 use crate::library;
@@ -175,6 +177,7 @@ pub async fn add(
         };
         if request.library {
             library::add_album(&state.db, session.user.id, album_id).await?;
+            changed::own(&state, &session, Change::Library);
         }
         return Ok(Json(Added {
             album_id,
@@ -185,6 +188,7 @@ pub async fn add(
     let (album_id, track_ids) = links::add_to_catalog(&state.db, &preview, None).await?;
     if request.library {
         library::add_album(&state.db, session.user.id, album_id).await?;
+        changed::own(&state, &session, Change::Library);
         for (track_id, track) in track_ids.iter().zip(&preview.tracks) {
             if store::best_rendition(&state.db, *track_id).await?.is_some() {
                 continue;
@@ -232,6 +236,8 @@ pub async fn add_playlist(
             let followed = collections::follow(&state.db, session.user.id, found.id)
                 .await?
                 .ok_or(LinkError::ShareEnded)?;
+            // Its owner sees whom it is shared with.
+            changed::playlist(&state, &session, followed.id, Vec::new()).await;
             playlist = Some(collections::with_covers(&state.db, followed).await?);
         }
         return Ok(Json(AddedPlaylist {
@@ -258,6 +264,7 @@ pub async fn add_playlist(
     }
     // Pictured once all its songs are in.
     if let Some(made) = playlist {
+        changed::own(&state, &session, Change::Playlist(made.id));
         playlist = Some(collections::with_covers(&state.db, made).await?);
     }
     Ok(Json(AddedPlaylist {

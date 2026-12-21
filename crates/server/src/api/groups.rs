@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::Items;
+use super::changed;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
+use crate::devices;
 use crate::groups::{self, Group, GroupDetail, GroupError, Level, NameError, Shares, What};
 
 impl From<GroupError> for ApiError {
@@ -52,6 +54,7 @@ pub async fn create(
     Json(request): Json<NewGroup>,
 ) -> Result<Json<Group>, ApiError> {
     let group = groups::create(&state.db, session.user.id, &request.name).await?;
+    changed::own(&state, &session, devices::Change::Collection(group.id));
     Ok(Json(group))
 }
 
@@ -80,6 +83,11 @@ pub async fn change(
     Path(id): Path<Uuid>,
     Json(request): Json<Change>,
 ) -> Result<Json<Group>, ApiError> {
+    // Those who could see it, should everyone's level change.
+    let before = match request.everyone {
+        Some(_) => changed::collection_audience(&state, &session, id).await,
+        None => Vec::new(),
+    };
     let group = groups::change(
         &state.db,
         session.user.id,
@@ -88,6 +96,7 @@ pub async fn change(
         request.everyone,
     )
     .await?;
+    changed::collection(&state, &session, id, before).await;
     Ok(Json(group))
 }
 
@@ -96,7 +105,11 @@ pub async fn delete(
     Extension(session): Extension<CurrentSession>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    let audience = changed::collection_audience(&state, &session, id).await;
     groups::delete(&state.db, session.user.id, id).await?;
+    state
+        .devices
+        .changed(audience, Some(session.id), devices::Change::Collection(id));
     state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -131,6 +144,7 @@ pub async fn add(
         }
     };
     let item = groups::add(&state.db, session.user.id, id, what).await?;
+    changed::collection(&state, &session, id, Vec::new()).await;
     Ok(Json(Added { id: item }))
 }
 
@@ -140,6 +154,7 @@ pub async fn remove(
     Path((id, item)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     if groups::remove(&state.db, session.user.id, id, item).await? {
+        changed::collection(&state, &session, id, Vec::new()).await;
         state.housekeeping.soon();
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -159,6 +174,7 @@ pub async fn move_item(
     Json(request): Json<MoveTo>,
 ) -> Result<StatusCode, ApiError> {
     if groups::move_item(&state.db, session.user.id, id, item, request.index).await? {
+        changed::collection(&state, &session, id, Vec::new()).await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("item"))
@@ -188,6 +204,7 @@ pub async fn share(
     Json(request): Json<HowShared>,
 ) -> Result<StatusCode, ApiError> {
     groups::share(&state.db, session.user.id, id, with, request.level).await?;
+    changed::collection(&state, &session, id, vec![with]).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -198,5 +215,6 @@ pub async fn unshare(
     Path((id, with)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     groups::unshare(&state.db, session.user.id, id, with).await?;
+    changed::collection(&state, &session, id, vec![with]).await;
     Ok(StatusCode::NO_CONTENT)
 }

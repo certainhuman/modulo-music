@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/devices/at_rest.dart';
+import 'package:modulo/devices/changes_elsewhere.dart';
 import 'package:modulo/devices/sync_channel.dart';
 import 'package:modulo/devices/this_device.dart';
 import 'package:modulo/logging/log.dart';
@@ -234,7 +235,13 @@ class DevicesChannel {
       cancelOnError: true,
     );
     channel.send(
-      jsonEncode({'type': 'hello', 'platform': thisPlatform, 'version': 1}),
+      jsonEncode({
+        'type': 'hello',
+        'platform': thisPlatform,
+        'version': 1,
+        // For the welcome to say what changed while it was closed.
+        'changes_since': ?_ref.read(changesElsewhereProvider).since,
+      }),
     );
   }
 

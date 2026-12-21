@@ -47,6 +47,9 @@ pub struct LocalLibrary {
     last: Mutex<LastScan>,
     /// Signaled after each scan that recorded something.
     changed: OnceLock<Arc<Notify>>,
+    /// Told when a scan found new files, whose albums go in everyone's
+    /// library.
+    devices: OnceLock<Arc<crate::devices::Devices>>,
 }
 
 #[derive(Default)]
@@ -124,7 +127,14 @@ impl LocalLibrary {
             arriving: Mutex::new(HashSet::new()),
             last: Mutex::new(LastScan::default()),
             changed: OnceLock::new(),
+            devices: OnceLock::new(),
         }
+    }
+
+    /// Has every account's devices told when a scan puts albums in their
+    /// libraries. Only the first call counts.
+    pub fn tell(&self, devices: Arc<crate::devices::Devices>) {
+        let _ = self.devices.set(devices);
     }
 
     /// Has `notify` signaled after each scan that added or changed a
@@ -167,11 +177,31 @@ impl LocalLibrary {
         self.scan_claimed().await
     }
 
+    /// Tells every account's devices that their libraries changed, as when
+    /// a scan found new files.
+    async fn tell_albums_found(&self) {
+        let Some(devices) = self.devices.get() else {
+            return;
+        };
+        let everyone: sqlx::Result<Vec<uuid::Uuid>> = sqlx::query_scalar("SELECT id FROM account")
+            .fetch_all(&self.db)
+            .await;
+        match everyone {
+            Ok(everyone) => devices.changed(everyone, None, crate::devices::Change::Library),
+            Err(error) => tracing::warn!(%error, "could not tell of albums found"),
+        }
+    }
+
     /// Runs a scan whose `running` flag the caller has already set.
     async fn scan_claimed(&self) -> Result<ScanReport, ScanError> {
         let _claim = Claim(&self.running);
         tracing::info!(folder = %self.root.display(), "scanning music folder");
         let result = self.run().await;
+        if let Ok(report) = &result
+            && report.added > 0
+        {
+            self.tell_albums_found().await;
+        }
 
         let mut last = lock(&self.last);
         match &result {

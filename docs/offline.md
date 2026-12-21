@@ -65,4 +65,7 @@ The app retries after 2, 5, 10 and 30 seconds, then once a minute. It
 also retries when it returns to the foreground, when the device's network
 changes while the app is in sight, or when you choose **Try again**.
 On reconnection it refreshes the current view and sends pending changes.
-If the session is no longer valid, the app signs out.
+If the session is no longer valid, the app signs out. While connected,
+changes made on other devices appear as they happen, and a device back
+from being disconnected catches up on those it missed: see
+[library changes](devices.md#library-changes).

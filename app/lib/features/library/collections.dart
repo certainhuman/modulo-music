@@ -38,6 +38,14 @@ class Favorites extends AsyncNotifier<List<ListedTrack>> {
     ];
   }
 
+  /// Asks the server for the favorites again, as they were changed on
+  /// another device. While changes made here are on their way, that waits
+  /// for them to be answered, which asks again anyway: the list as the
+  /// server has it now would lack them.
+  void changedElsewhere() {
+    if (_pending == 0) ref.invalidateSelf();
+  }
+
   /// Makes [listed] a favorite if it is not one, and no longer one if it
   /// is.
   ///

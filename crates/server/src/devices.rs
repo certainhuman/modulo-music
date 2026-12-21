@@ -12,8 +12,10 @@
 //! the server.
 //!
 //! Devices of other accounts hear from one another only in a listen party
-//! (see `party`).
+//! (see `party`), and of changes to what they can both see, as a playlist
+//! shared (see `changes`).
 
+mod changes;
 mod party;
 
 use std::collections::HashMap;
@@ -30,6 +32,7 @@ use uuid::Uuid;
 use crate::locks::lock;
 use crate::time::unix_ms;
 
+pub use changes::{Caught, Change};
 pub use party::{GUEST_SONGS, GuestRefused, MAX_GUESTS, PartyMode, Refused};
 
 /// The most entries a queue may have.
@@ -258,12 +261,13 @@ impl Account {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionId(u64);
 
-/// Every account's devices and the listen parties under way, under one
-/// lock.
+/// Every account's devices, the listen parties under way and the changes
+/// devices that were away may have missed, under one lock.
 #[derive(Default)]
 struct Hub {
     accounts: HashMap<Uuid, Account>,
     parties: HashMap<Uuid, party::Party>,
+    changes: changes::Changes,
 }
 
 /// Every account's devices, as far as the server knows.
@@ -427,6 +431,24 @@ impl Devices {
         name: &str,
         platform: Option<String>,
     ) -> sqlx::Result<(ConnectionId, mpsc::Receiver<Outgoing>)> {
+        let (id, receiver, _) = self
+            .connect_since(account, session, name, platform, None)
+            .await?;
+        Ok((id, receiver))
+    }
+
+    /// As [`Self::connect`], for a device that says where it was up to with
+    /// the changes to what the account keeps (`since`, as it was told):
+    /// also returns what it missed, for its welcome. Every later change is
+    /// told over the connection.
+    pub async fn connect_since(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        name: &str,
+        platform: Option<String>,
+        since: Option<&str>,
+    ) -> sqlx::Result<(ConnectionId, mpsc::Receiver<Outgoing>, Caught)> {
         self.load(account).await?;
         let (sender, receiver) = mpsc::channel(OUTBOX);
         let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
@@ -466,14 +488,23 @@ impl Devices {
         {
             hub.tell_party(id);
         }
-        Ok((ConnectionId(id), receiver))
+        // Under the same lock as the connection is taken: what changes from
+        // now on is told over it.
+        let caught = hub.changes.caught(account, session, since);
+        Ok((ConnectionId(id), receiver, caught))
     }
 
     /// The `welcome` frame for a device just connected: its own ID, every
     /// device of the account, queues and all, the server's time (Unix
-    /// milliseconds), which commands are dated by, and the party it is in,
-    /// if any.
-    pub async fn welcome(&self, account: Uuid, session: Uuid) -> sqlx::Result<String> {
+    /// milliseconds), which commands are dated by, the party it is in, if
+    /// any, and where the changes to what the account keeps are up to, with
+    /// what it missed of them (see [`Self::connect_since`]).
+    pub async fn welcome(
+        &self,
+        account: Uuid,
+        session: Uuid,
+        caught: &Caught,
+    ) -> sqlx::Result<String> {
         let devices = self.list(account).await?;
         let party = lock(&self.hub).party_for(account, session);
         Ok(json!({
@@ -482,8 +513,30 @@ impl Devices {
             "devices": devices,
             "now": unix_ms(),
             "party": party,
+            "changes": caught.view(),
         })
         .to_string())
+    }
+
+    /// Tells the connected devices of `accounts`, those that can see it,
+    /// of `change`, but the device `from` that made it; and keeps it for
+    /// those away, to be told as they connect again.
+    pub fn changed(
+        &self,
+        accounts: impl IntoIterator<Item = Uuid>,
+        from: Option<Uuid>,
+        change: Change,
+    ) {
+        let mut accounts: Vec<Uuid> = accounts.into_iter().collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        let mut hub = lock(&self.hub);
+        let frame = hub.changes.add(accounts.clone(), from, change);
+        for account in accounts {
+            if let Some(found) = hub.accounts.get_mut(&account) {
+                found.broadcast(&frame, from);
+            }
+        }
     }
 
     /// Notes that a connection has ended, unless it was replaced already.

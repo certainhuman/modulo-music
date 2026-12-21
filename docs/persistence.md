@@ -25,6 +25,7 @@ expires. Imported history remains available even without a catalog match.
 | Completed fetch and upgrade jobs | 30 days. The Upgrades page lists the past week. |
 | Sessions and device playback state | Sessions expire after 180 inactive days. Sign-out ends the session. Removing an offline device forgets playback state. |
 | Parties, codes and guest links | In memory until [the party ends](devices.md#listen-parties) or the host revokes the link. |
+| Recent library changes | The last 1,000, in memory, for devices that [catch up](devices.md#library-changes) as they reconnect. A restart clears them. |
 | Server search cache, artist responses, source addresses, live progress and request limits | In memory. A restart clears transient state and pending jobs resume. |
 | slskd and qBittorrent downloads | Managed separately by the external clients under their own storage and sharing rules. |
 

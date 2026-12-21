@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/devices/changes_elsewhere.dart';
 import 'package:modulo/devices/commands_from_others.dart';
 import 'package:modulo/devices/device_commands.dart';
 import 'package:modulo/devices/device_moves.dart';
@@ -13,6 +14,8 @@ import 'package:modulo/devices/devices_state.dart';
 import 'package:modulo/devices/playing_reporter.dart';
 import 'package:modulo/devices/server_time.dart';
 import 'package:modulo/logging/log.dart';
+import 'package:modulo/offline/library_repository.dart'
+    show capabilitiesProvider;
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/playback/volume.dart';
 import 'package:modulo/server/models.dart';
@@ -28,9 +31,9 @@ export 'package:modulo/devices/devices_state.dart';
 /// list ([DevicesNotifier]), the server's time ([ServerTime]), the listen
 /// party ([PartyNotifier]), what other devices ask of this one
 /// ([CommandsFromOthers]) and their answers to what it asked
-/// ([DeviceCommands]), and music on its way between devices
-/// ([DeviceMoves]). It tells them, and [PlayingReporter], when what plays
-/// here changes.
+/// ([DeviceCommands]), music on its way between devices ([DeviceMoves]),
+/// and changes made elsewhere to the library ([ChangesElsewhere]). It
+/// tells them, and [PlayingReporter], when what plays here changes.
 ///
 /// While the server cannot be reached, the rest of the app goes on as it
 /// would without it. A device controlled is then waited for: what is meant
@@ -85,6 +88,9 @@ class PlaybackSync {
 
   /// What is asked of other devices, and their answers.
   DeviceCommands get _commands => _ref.read(deviceCommandsProvider);
+
+  /// Changes made elsewhere to what this device shows of the library.
+  ChangesElsewhere get _changes => _ref.read(changesElsewhereProvider);
   late final AppLifecycleListener _lifecycle;
   late final StreamSubscription<Duration> _positions;
 
@@ -176,6 +182,9 @@ class PlaybackSync {
         // A new connection starts out awake.
         _channels.sayAwake();
         unawaited(_devicesNow.replaceStandInName());
+        _changes.welcomed(frame['changes']);
+      case 'changed':
+        _changes.heard(frame);
       case 'device':
         final json = frame['device'];
         if (json is! Json || json['id'] is! String) return;
@@ -319,6 +328,12 @@ final playbackSyncProvider = Provider<PlaybackSync>((ref) {
   // and follows what it listens to as it changes: whether the app is
   // online, or the device at rest.
   ref.watch(devicesChannelProvider);
+  // The same, without being built again for whoever signs in, as these
+  // are: so that changes made elsewhere are gathered and asked for, and
+  // what the server can do is known as the channel opens again.
+  ref
+    ..listen(changesElsewhereProvider, (_, _) {})
+    ..listen(capabilitiesProvider, (_, _) {});
   final sync = PlaybackSync(ref);
   ref.onDispose(sync.dispose);
   return sync;

@@ -158,6 +158,40 @@ async fn a_scanned_file_becomes_a_track_with_a_rendition() {
 }
 
 #[tokio::test]
+async fn albums_a_scan_puts_in_libraries_are_told_to_every_device() {
+    let h = Harness::new().await;
+    let admin: uuid::Uuid = sqlx::query_scalar("SELECT id FROM account")
+        .fetch_one(&h.state.db)
+        .await
+        .unwrap();
+    let (_, mut phone) = h
+        .state
+        .devices
+        .connect(admin, uuid::Uuid::now_v7(), "phone", None)
+        .await
+        .unwrap();
+    h.folder
+        .copy_fixture("plain.mp3", "The Placeholders/Fixtures/03 Night Drive.mp3");
+
+    h.scan().await;
+
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), phone.recv())
+        .await
+        .expect("told within 5 seconds");
+    let Some(modulo_server::devices::Outgoing::Text(frame)) = told else {
+        panic!("expected a frame, got {told:?}");
+    };
+    let frame: Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(
+        (&frame["type"], &frame["what"]),
+        (&json!("changed"), &json!("library"))
+    );
+    // Nothing new, nothing told.
+    h.scan().await;
+    assert!(phone.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn a_second_scan_leaves_unchanged_files_alone() {
     let h = Harness::new().await;
     h.folder.copy_fixture("plain.mp3", "a.mp3");

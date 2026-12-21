@@ -4,6 +4,7 @@ mod admin;
 mod art;
 mod auth;
 mod catalog;
+mod changed;
 mod collections;
 mod contact;
 mod devices;

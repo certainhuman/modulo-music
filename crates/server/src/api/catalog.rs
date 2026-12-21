@@ -81,6 +81,7 @@ pub async fn import_album(
 ) -> Result<Json<AlbumDetail>, ApiError> {
     let id = import::import_album(&state.db, &state.musicbrainz, request.musicbrainz_id).await?;
     library::add_album(&state.db, session.user.id, id).await?;
+    super::changed::own(&state, &session, crate::devices::Change::Library);
     // Its cover, ready by the time the album is looked at.
     let art = std::sync::Arc::clone(&state.art);
     tokio::spawn(async move {

@@ -291,8 +291,15 @@ impl Builder {
             Arc::clone(&links),
         ));
 
+        // Each account's devices, told of what imports and scans make.
+        let devices = Arc::new(Devices::new(db.clone()));
+        imports.tell(Arc::clone(&devices));
+        if let Some(library) = &local {
+            library.tell(Arc::clone(&devices));
+        }
+
         let state = AppState {
-            devices: Arc::new(Devices::new(db.clone())),
+            devices,
             db,
             musicbrainz,
             local,

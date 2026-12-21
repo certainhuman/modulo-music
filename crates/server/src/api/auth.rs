@@ -496,8 +496,11 @@ pub async fn delete_user(
             message: "you cannot delete the account you are signed in with",
         });
     }
+    // What others saw of it goes with it.
+    let owned = super::changed::owned_by(&state, id).await;
     done(store::delete_user(&state.db, session.user.id, id).await?)?;
     state.devices.signed_out_everywhere(id, None);
+    super::changed::tell_others(&state, id, owned);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -551,6 +554,9 @@ pub async fn rename_user(
         }
         Err(RenameError::Database(error)) => return Err(error.into()),
     }
+    // Others see its name on what it shares.
+    let owned = super::changed::owned_by(&state, id).await;
+    super::changed::tell_others(&state, id, owned);
     store::find_account(&state.db, id)
         .await?
         .map(Json)

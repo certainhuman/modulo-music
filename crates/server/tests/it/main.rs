@@ -9,6 +9,7 @@ mod api;
 mod art;
 mod artists;
 mod auth;
+mod changes;
 mod collections;
 mod contact;
 mod devices;

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::Items;
+use super::changed;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
@@ -19,6 +20,7 @@ use crate::catalog::store;
 use crate::collections::{
     self, Added, ListedTrack, NameError, Person, Playlist, PlaylistDetail, PlaylistError, Share,
 };
+use crate::devices::Change;
 
 impl From<NameError> for ApiError {
     fn from(error: NameError) -> Self {
@@ -63,6 +65,7 @@ pub async fn add_favorite(
     if !collections::add_favorite(&state.db, session.user.id, track_id).await? {
         return Err(ApiError::NotFound("track"));
     }
+    changed::own(&state, &session, Change::Favorites);
     // A song heard on radio has no copy of its own: one is wanted now.
     if state.streams.can_stream()
         && let Some(fetcher) = state.streams.fetcher()
@@ -82,6 +85,7 @@ pub async fn remove_favorite(
     Path(track_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     collections::remove_favorite(&state.db, session.user.id, track_id).await?;
+    changed::own(&state, &session, Change::Favorites);
     state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -105,6 +109,7 @@ pub async fn create_playlist(
     Json(request): Json<Named>,
 ) -> Result<Json<Playlist>, ApiError> {
     let playlist = collections::create_playlist(&state.db, session.user.id, &request.name).await?;
+    changed::own(&state, &session, Change::Playlist(playlist.id));
     Ok(Json(playlist))
 }
 
@@ -128,6 +133,7 @@ pub async fn rename_playlist(
 ) -> Result<Json<Playlist>, ApiError> {
     let playlist =
         collections::rename_playlist(&state.db, session.user.id, id, &request.name).await?;
+    changed::playlist(&state, &session, id, Vec::new()).await;
     Ok(Json(collections::with_covers(&state.db, playlist).await?))
 }
 
@@ -136,7 +142,12 @@ pub async fn delete_playlist(
     Extension(session): Extension<CurrentSession>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    // Those who could see it, asked while it is there.
+    let audience = changed::playlist_audience(&state, &session, id).await;
     collections::delete_playlist(&state.db, session.user.id, id).await?;
+    state
+        .devices
+        .changed(audience, Some(session.id), Change::Playlist(id));
     state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -173,6 +184,7 @@ pub async fn share(
     Json(request): Json<HowShared>,
 ) -> Result<StatusCode, ApiError> {
     collections::share(&state.db, session.user.id, id, with, request.can_edit).await?;
+    changed::playlist(&state, &session, id, vec![with]).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -184,6 +196,7 @@ pub async fn unshare(
     Path((id, with)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     collections::unshare(&state.db, session.user.id, id, with).await?;
+    changed::playlist(&state, &session, id, vec![with]).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -201,6 +214,7 @@ pub async fn copy_playlist(
 ) -> Result<Json<Playlist>, ApiError> {
     let copy =
         collections::copy_playlist(&state.db, session.user.id, id, request.name.as_deref()).await?;
+    changed::own(&state, &session, Change::Playlist(copy.id));
     Ok(Json(collections::with_covers(&state.db, copy).await?))
 }
 
@@ -218,7 +232,10 @@ pub async fn add_to_playlist(
     Json(request): Json<TrackToAdd>,
 ) -> Result<Json<Playlist>, ApiError> {
     match collections::add_to_playlist(&state.db, session.user.id, id, request.track_id).await? {
-        Added::Yes(playlist) => Ok(Json(collections::with_covers(&state.db, playlist).await?)),
+        Added::Yes(playlist) => {
+            changed::playlist(&state, &session, id, Vec::new()).await;
+            Ok(Json(collections::with_covers(&state.db, playlist).await?))
+        }
         Added::NoSuchPlaylist => Err(NO_PLAYLIST),
         Added::NoSuchTrack => Err(ApiError::NotFound("track")),
         Added::NotAllowed => Err(PlaylistError::NotAllowed(
@@ -234,6 +251,7 @@ pub async fn remove_from_playlist(
     Path((id, entry_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     if collections::remove_from_playlist(&state.db, session.user.id, id, entry_id).await? {
+        changed::playlist(&state, &session, id, Vec::new()).await;
         state.housekeeping.soon();
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -257,6 +275,7 @@ pub async fn move_in_playlist(
         collections::move_in_playlist(&state.db, session.user.id, id, entry_id, request.position)
             .await?;
     if moved {
+        changed::playlist(&state, &session, id, Vec::new()).await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("playlist entry"))

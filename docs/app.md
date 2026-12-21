@@ -226,7 +226,9 @@ response, including offline. Pull down to refresh.
 ## Favorites and playlists
 
 Toggle the heart to add or remove a favorite. **Favorite songs** lists
-the newest first. Favoriting a song requests missing audio, except for
+the newest first. Favorites, playlists, collections, the library and pins
+changed on another device, or by someone a playlist is shared with, update
+in place within a moment (see [library changes](devices.md#library-changes)). Favoriting a song requests missing audio, except for
 [imported likes](listening.md#bringing-in-from-another-service).
 
 **Add to playlist** adds a song to an existing or new playlist. Duplicate

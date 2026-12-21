@@ -439,6 +439,7 @@ async fn the_server_says_whether_it_can_stream() {
             "imports": true,
             "listening": true,
             "years": true,
+            "changes": true,
         })
     );
 
@@ -456,6 +457,7 @@ async fn the_server_says_whether_it_can_stream() {
             "imports": true,
             "listening": true,
             "years": true,
+            "changes": true,
         })
     );
 }

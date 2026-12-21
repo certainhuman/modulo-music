@@ -258,6 +258,10 @@ pub struct Capabilities {
     listening: bool,
     /// Whether a year can be looked back at, under `/me/years`.
     years: bool,
+    /// Whether the devices channel tells each device of changes made
+    /// elsewhere to the favorites, library, playlists, collections and pins
+    /// it can see, and what it missed while away.
+    changes: bool,
 }
 
 pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
@@ -270,5 +274,6 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<Capabilities> {
         imports: true,
         listening: true,
         years: true,
+        changes: true,
     })
 }

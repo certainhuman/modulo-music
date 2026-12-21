@@ -59,6 +59,28 @@ session active.
 - Desktop apps can play while minimized. All remote actions require a
   connection to the server.
 
+## Library changes
+
+A change to favorites, the library's albums or followed artists, a
+playlist, a collection or the sidebar pins shows on the account's other
+devices within a moment, without reopening anything. A playlist or
+collection change also reaches everyone else who can see it: those it is
+shared with, and for a playlist its owner put in a collection, those who
+can see the collection. Losing access counts as a change, so a playlist
+that is unshared or deleted leaves their lists too. The device that made
+the change isn't told.
+
+Each device asks the server again only for what changed, and only where
+it shows it. Changes arriving within 300 ms are gathered into one request.
+Additions from an import are told every 10 seconds while it runs, and
+albums a music-folder scan adds are told to every account.
+
+A device that was disconnected, such as an Android phone at rest or an
+app offline, catches up as it reconnects. The server keeps the last 1,000
+changes in memory. A device further behind, or one reconnecting after the
+server restarted, asks again for everything it shows, as on coming back
+online.
+
 ## Listen parties
 
 Choose **Listen party → Start**. The host gives other signed-in users a
@@ -98,6 +120,7 @@ the maximum queue length is 2,000 tracks.
 
 | Type | Fields and purpose |
 |---|---|
+| `hello` | Send first, within 10 seconds, with `platform`. Optional `changes_since` gives the last `at` this device was told of [library changes](#library-changes). |
 | `state` | Publish playback `state`, including queue, index and position. |
 | `asleep` | Set `asleep` to true when the device cannot accept playback, false when ready. New connections start awake. |
 | `command` | Send an `action` to device UUID `to`. Use `id` to correlate a failure. The server adds `sent_at` in Unix milliseconds. |
@@ -119,11 +142,21 @@ The server echoes `t` and reports Unix time in milliseconds and microseconds.
 {"type":"clock","t":1700000000000,"now":1700000000020,"now_us":1700000000020123}
 ```
 
+The welcome's `changes` gives `at`, an opaque mark of the latest library
+change. When `hello` sent `changes_since`, it also lists each change the
+device missed once, in `missed`, or sets `everything` when the server
+can't say.
+
+```json
+{"at":"19b3f2a7c10.42","missed":[{"what":"favorites"},{"what":"playlist","id":"01a2…"}]}
+```
+
 ### Server messages
 
 | Type | Contents |
 |---|---|
-| `welcome` | `device_id`, `devices`, `now` in Unix milliseconds and `party`. |
+| `welcome` | `device_id`, `devices`, `now` in Unix milliseconds, `party` and `changes`. |
+| `changed` | A [library change](#library-changes): `what` is `favorites`, `library`, `pins`, `playlist` or `collection`, with `id` for the last two, and `at` marks it. |
 | `command`, `command_failed` | Forwarded command or failure with `id` and `reason`. A command outside the listener's permissions fails with `not_allowed`. |
 | `device_removed` | A removed offline device has `reason` set to `removed`. |
 | `party` | Current `code`, host, `mode`, listeners in `people` and host playback. Only the host sees `link` with `url` and `guests`. |

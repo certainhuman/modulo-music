@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::Items;
+use super::changed;
 use super::error::ApiError;
 use crate::AppState;
 use crate::auth::CurrentSession;
+use crate::devices::Change;
 use crate::library::{
     self, FollowError, LibraryArtist, SavedAlbum, SavedSong, SongOrder, SongPage, SongQuery,
 };
@@ -30,6 +32,7 @@ pub async fn add_album(
     Path(album): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     if library::add_album(&state.db, session.user.id, album).await? {
+        changed::own(&state, &session, Change::Library);
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("album"))
@@ -46,6 +49,7 @@ pub async fn remove_album(
     Path(album): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     library::remove_album(&state.db, session.user.id, album).await?;
+    changed::own(&state, &session, Change::Library);
     state.housekeeping.soon();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -117,6 +121,7 @@ pub async fn follow(
     Path(artist): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     if library::follow(&state.db, session.user.id, artist).await? {
+        changed::own(&state, &session, Change::Library);
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound("artist"))
@@ -152,6 +157,7 @@ pub async fn follow_musicbrainz(
         FollowError::MusicBrainz(error) => ApiError::MusicBrainz(error),
         FollowError::Database(error) => ApiError::Database(error),
     })?;
+    changed::own(&state, &session, Change::Library);
     Ok(Json(Followed { id }))
 }
 
@@ -162,5 +168,6 @@ pub async fn unfollow(
     Path(artist): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     library::unfollow(&state.db, session.user.id, artist).await?;
+    changed::own(&state, &session, Change::Library);
     Ok(StatusCode::NO_CONTENT)
 }

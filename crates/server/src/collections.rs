@@ -607,6 +607,23 @@ pub async fn delete_playlist(
     Ok(())
 }
 
+/// Every account that can see the playlist: its owner, those it is shared
+/// with, and those who see it in a collection. None if there is no such
+/// playlist.
+pub async fn audience(db: &SqlitePool, playlist: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(concat!(
+        "SELECT a.id FROM account a
+         WHERE EXISTS (SELECT 1 FROM playlist p WHERE p.id = ?1 AND p.account_id = a.id)
+            OR EXISTS (SELECT 1 FROM playlist_share s
+                       WHERE s.playlist_id = ?1 AND s.account_id = a.id)
+            OR ",
+        through_a_collection!("a.id", "?1")
+    ))
+    .bind(playlist)
+    .fetch_all(db)
+    .await
+}
+
 /// Everyone the account's playlist is shared with.
 pub async fn shares(
     db: &SqlitePool,

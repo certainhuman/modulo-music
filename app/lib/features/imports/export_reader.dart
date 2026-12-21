@@ -9,6 +9,7 @@ import 'package:modulo/features/imports/csv_rows.dart';
 import 'package:modulo/features/imports/export_models.dart';
 import 'package:modulo/features/imports/files_native.dart'
     if (dart.library.js_interop) 'package:modulo/features/imports/files_web.dart';
+import 'package:modulo/features/imports/ranged_zip.dart';
 import 'package:modulo/features/imports/spotify_export.dart';
 import 'package:modulo/features/imports/youtube_music_export.dart';
 
@@ -20,6 +21,7 @@ final class ChosenFile {
     required this.open,
     this.path,
     this.size,
+    this.readRange,
   });
 
   /// A file held in memory, as a browser hands one over.
@@ -48,6 +50,9 @@ final class ChosenFile {
   /// Where it is on this device, when it is a file there.
   final String? path;
   final int? size;
+
+  /// Reads only part of a browser file, when the original file is available.
+  final ReadRange? readRange;
 
   /// Its bytes, from the start, each time it is called.
   final Stream<List<int>> Function() open;
@@ -224,6 +229,26 @@ final class _Reader {
 
   Future<void> _unzip(ChosenFile zip, int depth) async {
     final folder = zip.name.substring(0, zip.name.length - '.zip'.length);
+    if (zip.readRange case final readRange? when zip.size != null) {
+      final List<RangedZipEntry> entries;
+      try {
+        entries = await readZipDirectory(zip.size!, readRange);
+      } on Object {
+        _unread.add(UnreadFile(zip.name, 'It could not be opened as a zip.'));
+        return;
+      }
+      if (entries.isEmpty) _emptyZip(zip);
+      for (final entry in entries) {
+        await _takeZipEntry(
+          folder,
+          entry.name,
+          depth,
+          (name, _) =>
+              ChosenFile(name: name, size: entry.size, open: entry.open),
+        );
+      }
+      return;
+    }
     final Archive archive;
     try {
       if (zip.path case final path? when !kIsWeb) {
@@ -237,33 +262,45 @@ final class _Reader {
       _unread.add(UnreadFile(zip.name, 'It could not be opened as a zip.'));
       return;
     }
-    if (archive.files.isEmpty) {
-      // What is not a zip opens as one with nothing in it.
-      _unread.add(
-        UnreadFile(
-          zip.name,
-          'It is not a zip that can be opened, or is empty.',
-        ),
-      );
-      return;
-    }
+    if (archive.files.isEmpty) _emptyZip(zip);
     for (final entry in archive.files) {
       if (!entry.isFile) continue;
-      final name = '$folder/${entry.name.replaceAll('\\', '/')}';
-      final lower = name.toLowerCase();
-      if (lower.endsWith('.zip')) {
-        // Apple's export is a zip of zips.
-        if (depth < 2 && _maybeOurs(lower.split('/').last)) {
-          final inner = _unpacked(entry, name, toDisk: true);
-          if (inner != null) await take(inner, depth: depth + 1);
-        }
-        continue;
-      }
-      final kind = _Kind.of(name);
-      if (kind == null) continue;
-      final file = _unpacked(entry, name, toDisk: entry.size > _unpackOver);
-      if (file != null) _sources.add(_Source(name, kind, file.open));
+      await _takeZipEntry(
+        folder,
+        entry.name,
+        depth,
+        (name, nested) =>
+            _unpacked(entry, name, toDisk: nested || entry.size > _unpackOver),
+      );
     }
+  }
+
+  void _emptyZip(ChosenFile zip) {
+    _unread.add(
+      UnreadFile(zip.name, 'It is not a zip that can be opened, or is empty.'),
+    );
+  }
+
+  Future<void> _takeZipEntry(
+    String folder,
+    String entryName,
+    int depth,
+    ChosenFile? Function(String name, bool nested) unpack,
+  ) async {
+    final name = '$folder/${entryName.replaceAll('\\', '/')}';
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.zip')) {
+      // Apple's export is a zip of zips.
+      if (depth < 2 && _maybeOurs(lower.split('/').last)) {
+        final inner = unpack(name, true);
+        if (inner != null) await take(inner, depth: depth + 1);
+      }
+      return;
+    }
+    final kind = _Kind.of(name);
+    if (kind == null) return;
+    final file = unpack(name, false);
+    if (file != null) _sources.add(_Source(name, kind, file.open));
   }
 
   /// Whether a zip inside a zip, called [name], might hold part of an

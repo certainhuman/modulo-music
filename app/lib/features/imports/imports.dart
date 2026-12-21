@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/imports/export_chooser_native.dart'
+    if (dart.library.js_interop) 'package:modulo/features/imports/export_chooser_web.dart';
 import 'package:modulo/features/imports/export_models.dart';
 import 'package:modulo/features/imports/export_reader.dart';
 import 'package:modulo/features/imports/import_sender.dart';
@@ -64,40 +64,6 @@ typedef ExportChooser = Future<List<ChosenFile>> Function();
 /// How the person is asked for an export's files: the system's own file
 /// chooser. A test gives the files instead.
 final exportChooserProvider = Provider<ExportChooser>((ref) => chooseExport);
-
-/// Opens the system's file chooser for an export: a zip, or the JSON and
-/// CSV files inside one.
-Future<List<ChosenFile>> chooseExport() async {
-  const exports = XTypeGroup(
-    label: 'Exports',
-    extensions: ['zip', 'json', 'csv'],
-    mimeTypes: [
-      'application/zip',
-      'application/x-zip-compressed',
-      'application/json',
-      'text/csv',
-      'text/comma-separated-values',
-    ],
-    uniformTypeIdentifiers: [
-      'public.zip-archive',
-      'public.json',
-      'public.comma-separated-values-text',
-    ],
-  );
-  final files = await openFiles(acceptedTypeGroups: const [exports]);
-  return [
-    for (final file in files)
-      // A browser gives no path, only the file itself.
-      if (kIsWeb || file.path.isEmpty)
-        ChosenFile(
-          name: file.name,
-          size: await file.length(),
-          open: file.openRead,
-        )
-      else
-        ChosenFile.at(file.path, name: file.name),
-  ];
-}
 
 /// Where bringing an export in has got to on this device.
 sealed class BringIn {

@@ -1,5 +1,4 @@
-/// In a browser there are no paths: a chosen file is read from memory, and
-/// nothing is unpacked to disk.
+/// In a browser there are no local paths or temporary files.
 library;
 
 Stream<List<int>> openPath(String path) =>

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -781,6 +782,52 @@ void main() {
       expect(reading.unread.single.why, contains('extended history'));
       expect(reading.read, hasLength(3));
       expect(reading.isEmpty, isFalse);
+    });
+
+    test('a ranged zip skips the video entries in a Takeout', () async {
+      final bytes = Uint8List.fromList(
+        _zip({
+          'Takeout/YouTube and YouTube Music/videos/Video.mp4': List.filled(
+            65536,
+            42,
+          ),
+          'Takeout/YouTube and YouTube Music/history/watch-history.json': utf8
+              .encode(
+                jsonEncode([
+                  {
+                    'header': 'YouTube Music',
+                    'title': 'Watched Cherry-coloured Funk',
+                    'titleUrl': 'https://music.youtube.com/watch?v=aaaaaaaaaaa',
+                    'time': '2024-07-17T09:10:00Z',
+                  },
+                ]),
+              ),
+        }),
+      );
+      // The second local header starts where the video's compressed data ends.
+      final media = ByteData.sublistView(bytes);
+      final mediaEnd =
+          30 +
+          media.getUint16(26, Endian.little) +
+          media.getUint16(28, Endian.little) +
+          media.getUint32(18, Endian.little);
+      final requests = <int>[];
+      final reading = await readExportHere([
+        ChosenFile(
+          name: 'takeout.zip',
+          size: bytes.length,
+          open: () => throw StateError('The whole archive was requested.'),
+          readRange: (start, end) async {
+            requests.add(start);
+            return Uint8List.sublistView(bytes, start, end);
+          },
+        ),
+      ]);
+
+      expect(requests, isNotEmpty);
+      expect(requests, everyElement(greaterThanOrEqualTo(mediaEnd)));
+      expect(reading.unread, isEmpty);
+      expect(reading.plays.single.title, 'Cherry-coloured Funk');
     });
 
     test('a zip inside a zip is opened, as Apple’s is', () async {

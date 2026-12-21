@@ -11,8 +11,6 @@ include: package:flutter_lints/flutter.yaml
 
 analyzer:
   exclude:
-    # Vendored build tooling for the Rust bridge.
-    - rust_builder/cargokit/**
     - build/**
     - android/**
     - windows/**

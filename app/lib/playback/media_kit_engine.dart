@@ -55,6 +55,12 @@ class MediaKitEngine implements PlaybackEngine {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         unawaited(mpv.observe('eof-reached', _onEnd));
       }
+      // On iOS libmpv would set the app's audio session to mix with other
+      // apps' sound, which leaves them playing and takes Modulo off the lock
+      // screen. AudioServiceSession sets it up and opens it instead.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(mpv.setProperty('audiounit-skip-session-management', 'yes'));
+      }
       // A small change of speed, to keep in step with another device, is
       // made by resampling, smoothly as the speed changes, rather than by
       // stretching the sound, which has to be set up afresh.

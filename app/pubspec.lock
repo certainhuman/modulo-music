@@ -320,6 +320,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.0"
+  flutter_rust_bridge_hooks:
+    dependency: "direct main"
+    description:
+      name: flutter_rust_bridge_hooks
+      sha256: "19900fbcaa8ddc2a4f1b13994ef34393eda129ebccc59ceb887a8fd2cf5def3e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.13.0"
   flutter_test:
     dependency: "direct dev"
     description: flutter
@@ -509,13 +517,14 @@ packages:
     source: hosted
     version: "1.0.7"
   media_kit_libs_ios_audio:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: media_kit_libs_ios_audio
-      sha256: "78ccf04e27d6b4ba00a355578ccb39b772f00d48269a6ac3db076edf2d51934f"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.4"
+      path: "libs/ios/media_kit_libs_ios_audio"
+      ref: "16ea5564266ae7e6a53df62c6cff4ba69e9288d9"
+      resolved-ref: "16ea5564266ae7e6a53df62c6cff4ba69e9288d9"
+      url: "https://github.com/media-kit/media-kit.git"
+    source: git
+    version: "1.1.5"
   media_kit_libs_linux:
     dependency: transitive
     description:
@@ -525,13 +534,14 @@ packages:
     source: hosted
     version: "1.2.1"
   media_kit_libs_macos_audio:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: media_kit_libs_macos_audio
-      sha256: "3be21844df98f286de32808592835073cdef2c1a10078bac135da790badca950"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.4"
+      path: "libs/macos/media_kit_libs_macos_audio"
+      ref: "16ea5564266ae7e6a53df62c6cff4ba69e9288d9"
+      resolved-ref: "16ea5564266ae7e6a53df62c6cff4ba69e9288d9"
+      url: "https://github.com/media-kit/media-kit.git"
+    source: git
+    version: "1.1.6"
   media_kit_libs_windows_audio:
     dependency: transitive
     description:
@@ -556,13 +566,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
-  modulo_bridge:
-    dependency: "direct main"
+  native_toolchain_rust:
+    dependency: transitive
     description:
-      path: rust_builder
-      relative: true
-    source: path
-    version: "0.0.1"
+      name: native_toolchain_rust
+      sha256: "4ebc247bc86c687e7f1a3eaff359cba9d9f9e6fcb9305da04c0c51dd2c751064"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.2"
   nm:
     dependency: transitive
     description:
@@ -896,6 +907,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.14"
+  toml:
+    dependency: transitive
+    description:
+      name: toml
+      sha256: "35a35f782228656a2af31e8c73d1353cc4ef3d683fd68af1111b44631879c05e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.18.0"
   typed_data:
     dependency: transitive
     description:

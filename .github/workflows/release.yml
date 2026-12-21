@@ -34,6 +34,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# The app's Rust bridge is built with the version that
+# app/rust/rust-toolchain.toml names, which rustup fetches along the way.
 env:
   FLUTTER_VERSION: 3.50.3
 
@@ -193,10 +195,10 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  # The Windows jobs use the PC's own Flutter, Rust (cargokit adds the
-  # Android targets itself), Android SDK and JAVA_HOME, as a build on that PC
-  # by hand would. Windows PowerShell 5.1 runs their steps: it stops on a
-  # cmdlet's error but not on a program's, hence the exit code checks.
+  # The Windows jobs use the PC's own Flutter, rustup, Android SDK and
+  # JAVA_HOME, as a build on that PC by hand would. Windows PowerShell 5.1
+  # runs their steps: it stops on a cmdlet's error but not on a program's,
+  # hence the exit code checks.
   windows:
     name: Windows app
     needs: check
@@ -293,6 +295,20 @@ jobs:
       - name: Android app
         working-directory: app
         run: |
+          # The hook that builds the bridge would otherwise take the newest
+          # NDK on the PC, even a beta, and not the one Flutter has Gradle use.
+          # Set here, since GITHUB_ENV would show the PC's folders in the log.
+          $flutter = Split-Path (Split-Path (Get-Command flutter).Source)
+          $extension = Join-Path $flutter 'packages\flutter_tools\gradle\src\main\kotlin\FlutterExtension.kt'
+          $ndk = Select-String -Path $extension -Pattern 'val ndkVersion: String = "([^"]+)"'
+          if (-not $ndk) {
+            Write-Output "::error::Flutter no longer names its NDK where this step looks."
+            exit 1
+          }
+          $sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, "$env:LOCALAPPDATA\Android\Sdk") |
+            Where-Object { $_ } | Select-Object -First 1
+          $env:ANDROID_NDK_HOME = Join-Path $sdk "ndk\$($ndk.Matches[0].Groups[1].Value)"
+
           flutter build apk --release --split-per-abi `
             --target-platform android-arm64,android-arm `
             --build-name $env:VERSION --build-number $env:GITHUB_RUN_NUMBER
@@ -355,7 +371,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios
 
       - name: iOS app
         working-directory: app
@@ -363,6 +378,10 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter build ios --release --no-codesign \
             --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          # The app would fail for want of these only as it starts.
+          for library in modulo_bridge Mpv; do
+            lipo -info "build/ios/iphoneos/Runner.app/Frameworks/$library.framework/$library"
+          done
           # An .ipa is Payload/Runner.app, zipped.
           mkdir -p "$RUNNER_TEMP/ipa/Payload" ../dist
           cp -R build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/"
@@ -400,7 +419,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: macOS app
         working-directory: app
@@ -418,6 +436,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mac" ../dist
           ditto "$app" "$RUNNER_TEMP/mac/Modulo.app"
           ditto -c -k --keepParent "$RUNNER_TEMP/mac/Modulo.app" "../dist/Modulo-$VERSION-macos.zip"
+
+      - name: Start it
+        run: |
+          "$RUNNER_TEMP/mac/Modulo.app/Contents/MacOS/modulo" >"$RUNNER_TEMP/modulo.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if ! kill -0 "$pid"; then
+            echo "::error::Modulo quit as it started:"
+            cat "$RUNNER_TEMP/modulo.log"
+            exit 1
+          fi
+          loaded=$(lsof -p "$pid" || true)
+          kill "$pid"
+          for library in modulo_bridge Mpv; do
+            if ! grep -q "/Modulo.app/Contents/Frameworks/$library.framework/" <<<"$loaded"; then
+              echo "::error::Modulo did not load its $library."
+              cat "$RUNNER_TEMP/modulo.log"
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -465,6 +503,7 @@ jobs:
       # marks them optional; GNU ld and Ubuntu's older LLD, here, mark them
       # required, and the bridge would not load on an older glibc.
       - name: Link with Rust's LLD
+        working-directory: app/rust
         run: |
           ld="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld"
           test -x "$ld/ld.lld"

@@ -192,6 +192,17 @@ class CleanBuildCache(unittest.TestCase):
         self.clean()
         self.assertFalse(any(path.exists() for path in old))
 
+    def test_the_apps_bridge(self):
+        where = 'app/.dart_tool/bridge/x86_64-pc-windows-msvc/release'
+        self.profile(where)
+        old = self.unit(OLD, where)
+        used = self.unit(USED, where)
+        self.age()
+        used[0].read_bytes()
+        self.clean()
+        self.assertFalse(any(path.exists() for path in old))
+        self.assertTrue(all(path.exists() for path in used))
+
     def test_other_worktrees_are_cleaned_too(self):
         other = self.folder / 'other'
         self.git('worktree', 'add', '-q', '--detach', str(other))

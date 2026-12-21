@@ -5,12 +5,13 @@
     python tool/clean_build_cache.py --days 30   counts as old after 30 days, not 14
 
 It looks in this checkout and its other git worktrees, and only in their
-`target/`, `app/build/` and `app/.dart_tool/flutter_build/`, where git ignores
-them and they are not links to somewhere else. There it deletes only what is
-rebuilt when missing:
+`target/`, `app/build/`, `app/.dart_tool/bridge/` and
+`app/.dart_tool/flutter_build/`, where git ignores them and they are not links
+to somewhere else. There it deletes only what is rebuilt when missing:
 
-- Cargo's units (a crate built one way, under a hash of its own), also in the
-  folders Cargokit makes inside `app/build/`;
+- Cargo's units (a crate built one way, under a hash of its own), also those
+  of the app's bridge, in `app/.dart_tool/bridge/`, and those Cargokit, which
+  built it before, left in `app/build/`;
 - Cargo's incremental state;
 - Flutter's state of each way the app was built or tested.
 
@@ -294,7 +295,7 @@ def clean(repo, days, delete, say=print):
     trees = checkouts(repo)
     places = []
     for checkout in trees:
-        for name in ('target', 'app/build', 'app/.dart_tool/flutter_build'):
+        for name in ('target', 'app/build', 'app/.dart_tool/bridge', 'app/.dart_tool/flutter_build'):
             if folder := cache_folder(checkout, name):
                 places.append((name, folder))
     if not places:

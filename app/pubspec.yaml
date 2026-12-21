@@ -33,9 +33,9 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  modulo_bridge:
-    path: rust_builder
   flutter_rust_bridge: 2.13.0
+  # Builds the bridge in rust/ along with the app (hook/build.dart).
+  flutter_rust_bridge_hooks: 2.13.0
   flutter_riverpod: ^3.5.0
   material_ui: ^1.11.0
   media_kit: ^1.2.6
@@ -79,6 +79,22 @@ dev_dependencies:
   # Win32 calls in the test of the window's own title bar. Already in the
   # build through other packages.
   ffi: ^2.2.0
+
+# media_kit's libmpv for iOS and macOS as Swift packages, which a future
+# Flutter will require. They are on media_kit's main branch, but not on
+# pub.dev, whose newest are 1.1.4. Once pub.dev has newer ones, remove this
+# whole section (https://github.com/media-kit/media-kit/issues/1473).
+dependency_overrides:
+  media_kit_libs_ios_audio:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/ios/media_kit_libs_ios_audio
+      ref: 16ea5564266ae7e6a53df62c6cff4ba69e9288d9
+  media_kit_libs_macos_audio:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/macos/media_kit_libs_macos_audio
+      ref: 16ea5564266ae7e6a53df62c6cff4ba69e9288d9
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

@@ -39,7 +39,8 @@ source), Prowlarr and qBittorrent. Check live provider behavior separately.
 From `app/` run `flutter analyze` and `flutter test`. Widget tests enforce
 the [accessibility tree contract](../app/test/support/semantics_contract.dart).
 Invalid updates can cause desktop engines to reject subsequent changes
-with `Failed to update ui::AXTree`.
+with `Failed to update ui::AXTree`. `flutter test` first compiles the Rust
+bridge, which takes a minute or so in a new checkout.
 
 [Web widget tests](../app/test/web_app_test.dart) cover browser sign-in
 and unavailable download controls. Also run
@@ -103,9 +104,9 @@ python tool/clean_build_cache.py --delete
 ```
 
 The script considers this checkout and its other Git worktrees. It
-targets Cargo units and incremental state under `target/` and Cargokit
-builds under `app/build/`, plus Flutter build and test state unused for
-14 days. Set `--days` to change the threshold (minimum 2).
+targets Cargo units and incremental state under `target/` and, for the
+app's bridge, `app/.dart_tool/bridge/`, plus Flutter build and test state,
+unused for 14 days. Set `--days` to change the threshold (minimum 2).
 
 Active Cargo builds, recently used dependencies and built programs and
 apps are excluded. Filesystems without access times skip deletion. Run

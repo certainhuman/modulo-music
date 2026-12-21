@@ -13,7 +13,7 @@ behaves, in detail, is in [docs/](#reference).
 | `crates/server` | `modulo-server`: the HTTP server (axum, SQLite). Migrations in `migrations/`, tests in `tests/it/` (one program, a module per area). |
 | `app` | The Flutter app for Windows, macOS, Linux, Android, iOS and the web. Code in `lib/`, widget tests in `test/`, end-to-end tests in `integration_test/`. |
 | `app/rust` | `modulo_bridge`: exposes `modulo-core` to Dart through flutter_rust_bridge, keeps the sign-in token in the system's credential store, and drives Windows' media controls. |
-| `app/rust_builder` | Generated build glue that compiles the bridge during `flutter build`. Do not edit. |
+| `app/hook/build.dart` | Flutter's build hook: compiles the bridge during `flutter build`, `run` and `test`, with the Rust version in `app/rust/rust-toolchain.toml`. |
 | `app/tool/make_icons.py` | Makes every platform's icons. |
 | `ci` | The release PC's runners (`ci/pc-runner/`) and the SideStore source writer. |
 | `.github/workflows/release.yml` | Tests, builds and publishes a release. |
@@ -27,8 +27,10 @@ The three Rust crates form one Cargo workspace rooted here.
 
 ## Prerequisites
 
-- Rust (stable) and Flutter 3.50 or newer (releases build with the
-  `FLUTTER_VERSION` in `release.yml`).
+- Rust (stable), through rustup, and Flutter 3.50 or newer (releases build
+  with the `FLUTTER_VERSION` in `release.yml`). For the app, rustup also
+  fetches the Rust version in `app/rust/rust-toolchain.toml`, with every
+  platform's target, the first time.
 - The bridge code generator, at the same version as the `flutter_rust_bridge`
   dependency in `app/pubspec.yaml` and `app/rust/Cargo.toml`:
   `cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked`

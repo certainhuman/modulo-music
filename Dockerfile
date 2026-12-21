@@ -137,7 +137,6 @@ RUN flutter --disable-analytics >/dev/null \
 WORKDIR /src/app
 # The packages first, in a layer that changes only with them.
 COPY --chown=flutter:flutter app/pubspec.yaml app/pubspec.lock ./
-COPY --chown=flutter:flutter app/rust_builder/ rust_builder/
 RUN flutter pub get
 COPY --chown=flutter:flutter app/ ./
 # --no-web-resources-cdn: CanvasKit and the fonts come from the server, not

@@ -21,7 +21,8 @@ runners and provide no authorization boundary.
 2. On Windows install the workflow's Flutter version on `PATH`, Visual
    Studio C++ tools, Android SDK with licenses accepted, JDK 21 with
    `JAVA_HOME` set, rustup and Git. Keep stable Rust current with
-   `rustup update`. WSL jobs install stable Rust each run.
+   `rustup update`. WSL jobs install stable Rust each run. On both, app
+   builds have rustup fetch the version in `app/rust/rust-toolchain.toml`.
 3. Sign into GitHub CLI with repository administration access. Review
    [the setup script](../ci/pc-runner/setup-windows.ps1), then run it
    from the checkout in Windows PowerShell.

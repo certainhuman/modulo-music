@@ -40,7 +40,8 @@ for feature support. Android uses the workflow run number as its version code.
 
 1. Check [runner readiness](release-runners.md) and [Android signing](#signing-the-android-app).
    For Flutter upgrades, align `FLUTTER_VERSION` in the workflow,
-   Dockerfile and Windows installation.
+   Dockerfile and Windows installation. The app's Rust bridge is built
+   with the version in `app/rust/rust-toolchain.toml`, raised by hand.
 2. Set `workspace.package.version` in `Cargo.toml` and run `cargo check`
    to update `Cargo.lock`. The workflow passes that version to Flutter.
 3. Keep `latest` as the default image tag in `compose.yaml` and the
@@ -82,6 +83,7 @@ when retiring a runner image. Both jobs skip private repositories.
 ### iOS
 
 `flutter build ios --release --no-codesign` produces an unsigned app.
+The job checks that it has the Rust bridge and libmpv.
 Package `Payload/Runner.app` as an IPA. SideStore signs on the device.
 Keep the app free of extensions and entitlements for LiveContainer.
 If Keychain refuses storage, the [token store](../app/lib/auth/token_store.dart)
@@ -98,7 +100,8 @@ therefore may point to an earlier app.
 
 `flutter build macos` creates a universal app signed ad hoc. The job
 verifies the signature, renames it `Modulo.app` and archives with `ditto`
-to preserve framework symlinks. See [first launch](install.md).
+to preserve framework symlinks. It opens the app for 20 seconds to check
+that it loads the Rust bridge and libmpv. See [first launch](install.md).
 
 The app runs outside App Sandbox to preserve access to local data across
 ad hoc signature changes. Data lives under

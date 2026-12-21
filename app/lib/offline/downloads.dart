@@ -516,6 +516,17 @@ class Downloads extends Notifier<DownloadsState> {
   /// changes, in this era: see [_watchCollections].
   bool _followingCollections = false;
 
+  /// Whether kept albums are followed as the library changes, in this era:
+  /// see [_watchAlbums].
+  bool _followingAlbums = false;
+
+  /// The albums in the library as the server last listed them, in this
+  /// era, while kept albums are followed.
+  Set<String>? _libraryAlbums;
+
+  /// Looking at the library again, one look after another.
+  Future<void> _libraryLooks = Future.value();
+
   /// The kept albums and playlists whose audio the server is getting, as
   /// `album:<id>` or `playlist:<id>`: looked at again every
   /// [fetchFollowEvery] until the server is done, so that each track is
@@ -600,6 +611,9 @@ class Downloads extends Notifier<DownloadsState> {
     final era = ++_era;
     _followingPlaylists = false;
     _followingCollections = false;
+    _followingAlbums = false;
+    _libraryAlbums = null;
+    _libraryLooks = Future.value();
     _fetching.clear();
     _whole.clear();
     _photos.clear();
@@ -774,6 +788,7 @@ class Downloads extends Notifier<DownloadsState> {
     _watchLeaving();
     _watchPlaylists(era);
     _watchCollections(era);
+    _watchAlbums(era);
     // What failed for now last time is tried again as the app opens.
     await _queueFailedForNow();
     if (!_current(era)) return;
@@ -955,6 +970,7 @@ class Downloads extends Notifier<DownloadsState> {
     unawaited(_work());
     unawaited(_keepLevels(jobs));
     _keepSongs();
+    _watchAlbums(_era);
   }
 
   /// Keeps a playlist on this device: every track of it that the server
@@ -1117,6 +1133,42 @@ class Downloads extends Notifier<DownloadsState> {
     await _letGoOf(gone, from: id);
     await _save();
     _watchCollections(era);
+  }
+
+  /// Once an album is kept, follows the library: a kept album taken out of
+  /// it elsewhere, as on another device, stops being kept, as one taken
+  /// out here does, unless a kept collection has it. Only as the server
+  /// lists the library, so not for an album taken out here while the
+  /// server could not be told, which lets go of its download once it is
+  /// (see `LibraryChange`). An album kept without ever being in the
+  /// library is left alone.
+  void _watchAlbums(int era) {
+    if (_followingAlbums || state.wanted.isEmpty || !_current(era)) return;
+    _followingAlbums = true;
+    // As the library was last listed, and then each time it is again.
+    // Not [albumsProvider], which counts the changes waiting to be sent,
+    // and whose waiting changes take this download off when sent.
+    void look() =>
+        _libraryLooks = _libraryLooks.then((_) => _lookAtLibrary(era));
+    look();
+    ref.listen(albumsListedProvider, (_, _) => look());
+  }
+
+  Future<void> _lookAtLibrary(int era) async {
+    await _ready;
+    if (!_current(era)) return;
+    final listed = await ref.read(libraryRepositoryProvider).savedAlbumIds();
+    if (listed == null || !_current(era)) return;
+    final before = _libraryAlbums;
+    _libraryAlbums = listed;
+    if (before == null) return;
+    final gone = {
+      for (final id in before)
+        if (!listed.contains(id) && state.wanted.containsKey(id)) 'album:$id',
+    };
+    if (gone.isEmpty) return;
+    await _letGoOf(gone, from: '');
+    await _save();
   }
 
   /// Once a collection is kept, follows the list of collections: one no

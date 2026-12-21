@@ -9,11 +9,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:modulo/auth/session.dart';
 import 'package:modulo/auth/token_store.dart';
+import 'package:modulo/features/library/library_editor.dart';
 import 'package:modulo/offline/download_limit.dart';
 import 'package:modulo/offline/downloads.dart';
 import 'package:modulo/offline/favorite_downloads.dart';
 import 'package:modulo/offline/library_repository.dart';
 import 'package:modulo/offline/offline_store.dart';
+import 'package:modulo/offline/outbox.dart';
 import 'package:modulo/server/server_providers.dart';
 import 'package:modulo/system/precise_clock.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -165,5 +167,84 @@ void main() {
     expect(store.documents, isNot(contains('lyrics-$_nightDrive')));
     expect(store.keptArt, isEmpty);
     expect(downloads().covers, isEmpty);
+  });
+
+  group('an album taken out of the library elsewhere', () {
+    /// The library as the server has it now, as it is told of a change
+    /// made on another device.
+    Future<void> takenOutElsewhere(String albumId) async {
+      // Listed before, as the library page lists it.
+      await container.read(albumsProvider.future);
+      await settle();
+      server.libraryOf('admin').removeWhere((album) => album.$1 == albumId);
+      container.invalidate(albumsProvider);
+      await container.read(albumsProvider.future);
+      await settle();
+    }
+
+    test('is let go of here too', () async {
+      await download(okComputerAlbumId);
+      await download(fixturesAlbumId);
+      expect(store.audio.keys, containsAll([_paranoidAndroid, _nightDrive]));
+
+      await takenOutElsewhere(okComputerAlbumId);
+
+      expect(downloads().wanted.keys, [fixturesAlbumId]);
+      expect(store.audio.keys, [_nightDrive]);
+      expect(store.keptArt, isNot(contains(_okComputerCover)));
+    });
+
+    test('stays while a kept collection has it', () async {
+      final summer = server.addCollection(
+        'Summer',
+        albums: [okComputerAlbumId],
+      );
+      await download(okComputerAlbumId);
+      await downloader().keepCollection(
+        await container.read(libraryRepositoryProvider).collection(summer.id),
+      );
+      await settle();
+
+      await takenOutElsewhere(okComputerAlbumId);
+
+      expect(downloads().wanted.keys, contains(okComputerAlbumId));
+      expect(
+        downloads().collections[summer.id]!.own,
+        contains('album:$okComputerAlbumId'),
+      );
+      expect(store.audio.keys, contains(_paranoidAndroid));
+    });
+
+    test('leaves one kept without being in the library alone', () async {
+      await takenOutElsewhere(fixturesAlbumId);
+      await download(fixturesAlbumId);
+
+      container.invalidate(albumsProvider);
+      await container.read(albumsProvider.future);
+      await settle();
+
+      expect(downloads().wanted.keys, [fixturesAlbumId]);
+    });
+
+    test(
+      'but one taken out here, waiting to be sent, stays until it is',
+      () async {
+        await download(okComputerAlbumId);
+        final albums = await container.read(albumsProvider.future);
+        final okComputer = albums.firstWhere(
+          (album) => album.id == okComputerAlbumId,
+        );
+
+        server.unreachable = true;
+        await container.read(libraryEditorProvider).removeAlbum(okComputer);
+        await settle();
+
+        expect(
+          container.read(outboxProvider).value,
+          contains(isA<LibraryChange>()),
+        );
+        expect(downloads().wanted.keys, contains(okComputerAlbumId));
+      },
+    );
   });
 }

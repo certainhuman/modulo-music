@@ -37,6 +37,7 @@ class LibraryRepository {
     this._writes = _none,
     this._now = DateTime.now,
     this._onSongsKept = _nothing,
+    this._onAlbumsListed = _nothing,
   });
 
   final ServerApi _api;
@@ -56,6 +57,10 @@ class LibraryRepository {
   /// Told when the copy of the songs has been fetched again in the
   /// background.
   final void Function() _onSongsKept;
+
+  /// Told each time the server has listed the library's albums afresh and
+  /// the list is saved: see [savedAlbumIds].
+  final void Function() _onAlbumsListed;
 
   static void _nothing() {}
   static bool _always() => true;
@@ -133,7 +138,12 @@ class LibraryRepository {
 
   /// The signed-in person's albums, most recently added first.
   Future<List<Album>> albums({Ref? shownBy}) async => ServerApi.parseAlbums(
-    await _document(_albums, _api.myAlbumsDocument, shownBy: shownBy),
+    await _document(
+      _albums,
+      _api.myAlbumsDocument,
+      shownBy: shownBy,
+      then: (_) async => _onAlbumsListed(),
+    ),
   );
 
   /// The songs on the signed-in person's albums, all of them, as kept on
@@ -345,6 +355,15 @@ class LibraryRepository {
     return document['none'] == true ? null : Lyrics.fromJson(document);
   }
 
+  /// The albums of the library as the server last listed them, without
+  /// asking it again, and without the changes waiting to be sent: `null`
+  /// where they were never listed.
+  Future<Set<String>?> savedAlbumIds() async {
+    final saved = await _store.readDocument(_albums);
+    if (saved == null) return null;
+    return {for (final album in ServerApi.parseAlbums(saved)) album.id};
+  }
+
   /// The saved copy of an album, without asking the server.
   Future<AlbumDetail?> savedAlbum(String id) async {
     final document = await _store.readDocument(_album(id));
@@ -517,10 +536,27 @@ final libraryRepositoryProvider = Provider<LibraryRepository>(
     isOnline: () => ref.mounted && ref.read(onlineProvider),
     writes: () => ref.mounted ? ref.read(serverWritesProvider).count : 0,
     now: ref.watch(clockProvider),
+    onAlbumsListed: () {
+      if (ref.mounted) ref.read(albumsListedProvider.notifier).more();
+    },
     onSongsKept: () {
       if (ref.mounted) ref.invalidate(songsProvider);
     },
   ),
+);
+
+/// Counts the times the server has listed the library's albums afresh:
+/// for what follows the library as the server has it, without the changes
+/// waiting to be sent that [albumsProvider] counts as made.
+class AlbumsListed extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void more() => state++;
+}
+
+final albumsListedProvider = NotifierProvider<AlbumsListed, int>(
+  AlbumsListed.new,
 );
 
 /// What the server can do for the app.

@@ -18,6 +18,11 @@ wait for synchronization.
 - **Download** on an album adds the album to the library. A playlist,
   collection or **Favorite songs** download follows membership changes.
   Removing an item deletes its copy unless another download needs it.
+- An album taken out of the library elsewhere, such as on another
+  device, is removed from this device's downloads as the app learns of
+  it online, unless a downloaded collection holds it. An album
+  downloaded without being in the library stays. One taken out here
+  while offline keeps its download until the change is sent.
 - The app asks the server for missing audio. A request remains queued
   after the page closes. The app saves the queue and partial files,
   resuming interrupted transfers with HTTP `Range` requests.

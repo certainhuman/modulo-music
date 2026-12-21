@@ -48,7 +48,9 @@ open the album while online to replace your downloaded copy.
 
 Use the download control on the item or remove all downloads under
 **Settings → This device → Downloads**. Songs still needed by another
-download stay on the device.
+download stay on the device. Removing an album from your library on one
+device removes its download from your other devices too, unless a
+downloaded collection holds it.
 
 Signing out stops transfers. Downloads remain for up to 30 days for
 the same account. Signing in with another account removes them sooner

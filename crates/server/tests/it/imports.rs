@@ -572,12 +572,14 @@ async fn a_playlist_is_made_whole_and_in_order_once_it_is_all_here() {
     .await;
     assert_eq!(taken, json!({ "taken": 2 }));
 
-    // Its songs are found as they arrive, but nothing is made of a list
-    // that may have more to come.
+    // Neither matching nor creating the playlist starts while it may
+    // still have more songs to come.
     s.state.imports.work().await.unwrap();
     assert_eq!(playlists(&s.app).await.len(), 1);
     let before = import(&s.app, &id).await;
     assert_eq!(before["state"], "receiving");
+    assert_eq!(before["songs"]["waiting"], 4);
+    assert_eq!(before["lists"][0]["waiting"], 4);
     assert_eq!(before["lists"][0]["made"], false);
     assert_eq!(before["lists"][0]["playlist_id"], Value::Null);
 
@@ -880,6 +882,10 @@ async fn youtube_history_uses_export_metadata_and_catalog_tracks_without_lookups
         )],
     )
     .await;
+    s.state.imports.work().await.unwrap();
+    let receiving = import(&s.app, &id).await;
+    assert_eq!(receiving["state"], "receiving");
+    assert_eq!(receiving["songs"]["waiting"], 2);
     finish(&s.app, &id).await;
 
     let links = Arc::new(Links::with(Some(Box::new(UnaskedYtDlp)), None));
@@ -914,6 +920,53 @@ async fn youtube_history_uses_export_metadata_and_catalog_tracks_without_lookups
     assert_eq!(track_count, 1);
     let asked = s.server.received_requests().await.unwrap();
     assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[tokio::test]
+async fn youtube_subscriptions_can_match_artists_from_earlier_listening_history() {
+    let s = setup().await;
+    let history = start(&s.app, "youtube_music").await;
+    send_plays(
+        &s.app,
+        &history,
+        vec![json!({
+            "at": MARCH_1, "ext_id": "aaaaaaaaaaa", "title": "New Song",
+            "artist": "New Artist - Topic",
+        })],
+    )
+    .await;
+    finish(&s.app, &history).await;
+    s.state.imports.work().await.unwrap();
+
+    let subscriptions = start(&s.app, "youtube_music").await;
+    send_lists(
+        &s.app,
+        &subscriptions,
+        vec![piece(
+            "artists",
+            "artists",
+            None,
+            0,
+            vec![
+                json!({ "artist": "New Artist Official" }),
+                json!({ "artist": "Ordinary Channel" }),
+            ],
+        )],
+    )
+    .await;
+    finish(&s.app, &subscriptions).await;
+    s.state.imports.work().await.unwrap();
+
+    let imported = import(&s.app, &subscriptions).await;
+    assert_eq!(imported["state"], "done");
+    assert_eq!(imported["lists"][0]["found"], 1);
+    assert_eq!(imported["lists"][0]["missing"], 1);
+    let (_, artists) = get(&s.app, "/api/v1/me/artists").await;
+    let artists = artists["items"].as_array().unwrap();
+    assert_eq!(artists.len(), 1);
+    assert_eq!(artists[0]["name"], "New Artist");
+    assert_eq!(artists[0]["following"], true);
+    assert!(s.server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

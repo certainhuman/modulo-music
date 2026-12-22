@@ -107,8 +107,8 @@ playlists it cannot classify.
 
 ### Matching and completion
 
-The server resumes unfinished imports after a restart and checks for
-existing catalog tracks first.
+Matching starts when the upload finishes. The server resumes unfinished
+matching after a restart and checks for existing catalog tracks first.
 
 - **YouTube Music:** Check the video ID, then the title and artist. For
   history, use the export's metadata for plays without a catalog track.
@@ -130,8 +130,12 @@ song or pick another recording with similar metadata.
 Once matching finishes for a list, the server creates it from found
 items in order. It preserves available added dates and numbers duplicate
 names. Likes become favorites and wait until first playback for audio.
-Saved albums enter the library. A matching song or album in the same
-import must identify an artist before Modulo follows them.
+Saved albums enter the library. Songs and albums in an import can
+identify artists to follow. For YouTube Music, a subscription can also
+match an artist named in the account's imported YouTube Music history,
+including earlier imports. If the catalog has no matching artist, Modulo
+adds the artist using the export's name. Channels without a match are
+left for manual search.
 
 Reimporting the same play from the same service counts it once. For
 a previously imported playlist with the same service and name, Modulo

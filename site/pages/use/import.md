@@ -36,19 +36,22 @@ Download the export when the service says it's ready.
 4. Select **Import**. Only the selected data goes to your server.
    The export file stays on your device.
 
-Use **Try again** if sending stops. The server matches songs in the
-background and resumes after a restart. YouTube Music history uses the
-song details in your Takeout export. Playlist entries with only a video
-ID may need a YouTube lookup. Large Spotify and Apple Music imports can
-take hours. Open the import to check progress. **Find** opens a search
-for a missing item.
+Use **Try again** if sending stops. After the upload, the server matches
+songs in the background and resumes after a restart. YouTube Music
+history uses the song details in your Takeout export. Playlist entries
+with only a video ID may need a YouTube lookup. Large Spotify and Apple
+Music imports can take hours. Open the import to check progress.
+**Find** opens a search for a missing item.
 
 ## Check the results
 
 - Playlists contain matched songs in their original order.
 - Liked songs become favorites. Modulo fetches missing audio on first play.
 - Matched albums go into your library. Modulo follows artists it can
-  identify from matched songs or albums in the same import.
+  identify from matched songs or albums. YouTube subscriptions can also
+  match artists in your imported YouTube Music history. If you already
+  imported that history, you can import just **Artists** to try those
+  matches.
 - Even unmatched plays can count toward your statistics. Imported history
   doesn't change server popularity rankings, recommendations or radio.
 

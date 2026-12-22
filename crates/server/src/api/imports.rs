@@ -71,7 +71,6 @@ pub async fn plays(
     Json(request): Json<Plays>,
 ) -> Result<Json<Taken>, ApiError> {
     let taken = imports::take_plays(&state.db, session.user.id, id, &request.plays).await?;
-    state.imports.wake();
     Ok(Json(Taken { taken }))
 }
 
@@ -90,7 +89,6 @@ pub async fn lists(
     Json(request): Json<Lists>,
 ) -> Result<Json<Taken>, ApiError> {
     let taken = imports::take_lists(&state.db, session.user.id, id, &request.lists).await?;
-    state.imports.wake();
     Ok(Json(Taken { taken }))
 }
 

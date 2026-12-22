@@ -281,7 +281,7 @@ async fn track_by_mbid(conn: &mut SqliteConnection, mbid: Uuid) -> sqlx::Result<
 
 /// An artist with this MusicBrainz ID, else one with this name. A name match
 /// that has no MusicBrainz ID yet takes on the given one.
-async fn resolve_artist(
+pub(crate) async fn resolve_artist(
     conn: &mut SqliteConnection,
     name: &str,
     mbid: Option<Uuid>,

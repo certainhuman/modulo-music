@@ -466,7 +466,9 @@ to prepare records. Keep each request under 2 MB.
    For example, `{"lists":[{"key":"p1","kind":"playlist","name":"Morning","from":0,"items":[{"title":"East Road","artist":"Example Band"}]}]}`.
    Reuse the key and advance `from` for later pieces. Skip either batch type if empty.
 4. `POST /me/imports/{id}/finish` returns 204. Repeating it is safe.
-   Later batches return 409 `import_finished`.
+   This starts background matching. Later batches return 409
+   `import_finished`. Uploads left unfinished for a day are matched
+   using the records already received.
 5. Poll `GET /me/imports` for the ID. State progresses from `receiving`
    through `matching` to `done`. Processing can finish with unmatched songs.
 6. `GET /me/imports/{id}/missing` returns unmatched titles, artists and albums.
@@ -492,7 +494,8 @@ once the server finishes processing that list.
 
 YouTube Music history songs with a video ID and title can count as
 `found` using the export metadata alone. Playlist and liked items count
-as `found` when they have a catalog track.
+as `found` when they have a catalog track. YouTube subscriptions can
+match artist names from previously imported YouTube Music history.
 
 `DELETE /me/imports/{id}` removes the import record and its plays (204).
 Created playlists, favorites, saved albums and follows remain.

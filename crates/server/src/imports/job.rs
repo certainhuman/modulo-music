@@ -7,7 +7,7 @@
 //! every other time MusicBrainz may be asked, so that searches people make
 //! meanwhile are not kept waiting behind an import of thousands of songs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::matching::{self, Named, Rule};
 use crate::catalog::import::{self, ImportError};
+use crate::catalog::resolve::resolve_artist;
 use crate::catalog::store;
 use crate::collections::{self, NameError};
 use crate::devices::{Change, Devices};
@@ -33,10 +34,17 @@ use crate::time::unix_secs;
 /// cannot be reached.
 const PAUSE_AFTER_TROUBLE: Duration = Duration::from_secs(60);
 
+/// A busy database has already waited for a writer. Give the writer a
+/// moment to finish before retrying the import.
+const PAUSE_AFTER_BUSY: Duration = Duration::from_millis(250);
+
 /// An import the app began and never finished sending is taken as it is
 /// after this long, in seconds, so that what did arrive is not held
 /// forever.
 const STALE_AFTER: i64 = 24 * 60 * 60;
+
+/// Check for unfinished uploads even when no new import wakes the worker.
+const CHECK_STALE_EVERY: Duration = Duration::from_secs(60);
 
 /// How often devices are told of albums put in a library as they are
 /// found: rather than once for each, which come every second or two.
@@ -186,7 +194,16 @@ impl Importer {
         tokio::spawn(async move {
             loop {
                 match importer.work().await {
-                    Ok(()) => importer.wake.notified().await,
+                    Ok(()) => {
+                        tokio::select! {
+                            () = importer.wake.notified() => {},
+                            () = tokio::time::sleep(CHECK_STALE_EVERY) => {},
+                        }
+                    }
+                    Err(WorkError::Database(error)) if crate::db::is_busy(&error) => {
+                        tracing::debug!(%error, "import database is busy; retrying");
+                        tokio::time::sleep(PAUSE_AFTER_BUSY).await;
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "could not go on with what was imported; trying again in a while");
                         tokio::time::sleep(PAUSE_AFTER_TROUBLE).await;
@@ -196,8 +213,7 @@ impl Importer {
         });
     }
 
-    /// Says there is more to do: plays or lists arrived, or an import is
-    /// all here.
+    /// Says an import has finished uploading and can be processed.
     pub fn wake(&self) {
         self.wake.notify_one();
     }
@@ -273,14 +289,17 @@ impl Importer {
         *asked = Some(Instant::now());
     }
 
-    /// The next song to look for, and whether as a list's song: those
-    /// first, since a list waits on each of its songs.
+    /// The next song in an import that has finished uploading. List songs
+    /// come first, since a list waits on each of its songs.
     async fn next_song(&self) -> sqlx::Result<Option<(Song, bool)>> {
         let listed: Option<SongRow> = sqlx::query_as(
             "SELECT s.id, s.service, s.title, s.artist, s.album, s.ext_id, s.duration_ms
              FROM imported_song s
              WHERE s.track_id IS NULL AND s.list_tried = 0
-               AND s.id IN (SELECT song_id FROM imported_list_item WHERE song_id IS NOT NULL)
+               AND s.id IN (SELECT i.song_id FROM imported_list_item i
+                            JOIN imported_list l ON l.id = i.list_id
+                            JOIN account_import a ON a.id = l.import_id
+                            WHERE i.song_id IS NOT NULL AND a.state <> 'receiving')
              ORDER BY s.rowid LIMIT 1",
         )
         .fetch_optional(&self.db)
@@ -292,6 +311,10 @@ impl Importer {
             "SELECT s.id, s.service, s.title, s.artist, s.album, s.ext_id, s.duration_ms
              FROM imported_song s
              WHERE s.matched = 'waiting'
+               AND EXISTS (SELECT 1 FROM imported_play p
+                           JOIN account_import a ON a.id = p.import_id
+                           WHERE p.account_id = s.account_id AND p.song_id = s.id
+                             AND a.state <> 'receiving')
              ORDER BY s.rowid LIMIT 1",
         )
         .fetch_optional(&self.db)
@@ -527,8 +550,10 @@ impl Importer {
         sqlx::query_as(
             "SELECT i.list_id, i.position, i.title, i.artist, l.account_id
              FROM imported_list_item i JOIN imported_list l ON l.id = i.list_id
+             JOIN account_import a ON a.id = l.import_id
              WHERE l.kind = 'albums' AND i.state = 'waiting'
                AND i.title IS NOT NULL AND i.artist IS NOT NULL
+               AND a.state <> 'receiving'
              ORDER BY l.rowid, i.position LIMIT 1",
         )
         .fetch_optional(&self.db)
@@ -606,7 +631,7 @@ impl Importer {
                     Some(Change::Favorites)
                 }
                 "artists" => {
-                    self.follow_artists(list, import, account).await?;
+                    self.follow_artists(list, import, account, &service).await?;
                     Some(Change::Library)
                 }
                 // An album was put in the library as it was found.
@@ -812,15 +837,14 @@ impl Importer {
         Ok(())
     }
 
-    /// Follows each artist of the list that something else of the same
-    /// import shows to be a certain artist: a song found for it that
-    /// credits an artist of that name, or an album. A name alone is many
-    /// artists', so the rest are left.
+    /// Follows artists identified by songs or albums, or by a matching
+    /// name in the account's YouTube Music listening history.
     async fn follow_artists(
         &self,
         list: Uuid,
         import: Uuid,
         account: Uuid,
+        service: &str,
     ) -> Result<(), WorkError> {
         // Who the import's songs are by, as MusicBrainz knows them.
         let known: Vec<(String, Uuid)> = sqlx::query_as(
@@ -858,6 +882,29 @@ impl Importer {
         .bind(import)
         .fetch_all(&self.db)
         .await?;
+        let youtube_credits: HashMap<String, String> = if service == "youtube_music" {
+            // A Takeout subscription can be any YouTube channel. A named
+            // credit in YouTube Music history also makes it a music match.
+            // Include earlier imports, since repeated plays are deduplicated.
+            sqlx::query_scalar::<_, String>(
+                "SELECT DISTINCT s.artist FROM imported_song s
+                 WHERE s.account_id = ? AND s.service = 'youtube_music'
+                   AND s.artist IS NOT NULL AND s.title IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM imported_play p
+                               WHERE p.account_id = s.account_id AND p.song_id = s.id)
+                 ORDER BY s.artist",
+            )
+            .bind(account)
+            .fetch_all(&self.db)
+            .await?
+            .into_iter()
+            .map(|name| names::clean_artist(&name))
+            .filter(|name| !name.is_empty())
+            .map(|name| (name.to_lowercase(), name))
+            .collect()
+        } else {
+            HashMap::new()
+        };
         let items: Vec<(i64, String)> = sqlx::query_as(
             "SELECT position, artist FROM imported_list_item
              WHERE list_id = ? AND state = 'waiting' AND artist IS NOT NULL
@@ -877,6 +924,14 @@ impl Importer {
                 })
             {
                 artist = self.artist_of(*mbid).await?;
+            }
+            if artist.is_none()
+                && let Some(credit) =
+                    youtube_credits.get(&names::clean_artist(&name).to_lowercase())
+            {
+                let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+                artist = Some(resolve_artist(&mut tx, credit, None).await?);
+                tx.commit().await?;
             }
             if let Some(artist) = artist {
                 library::follow(&self.db, account, artist).await?;

@@ -65,15 +65,19 @@ pub async fn open(path: &Path) -> Result<SqlitePool, DbError> {
 /// turning a new database's journal to WAL cannot wait for a lock, so the
 /// next try finds it locked at once until that one is done.
 fn slow_to_open(error: &sqlx::Error) -> bool {
-    match error {
-        sqlx::Error::PoolTimedOut => true,
-        // SQLITE_BUSY, and its extended codes, whose low byte it is.
-        sqlx::Error::Database(error) => error
-            .code()
-            .and_then(|code| code.parse::<i32>().ok())
-            .is_some_and(|code| code & 0xff == 5),
-        _ => false,
-    }
+    matches!(error, sqlx::Error::PoolTimedOut) || is_busy(error)
+}
+
+/// Whether SQLite could not obtain a lock, including extended SQLITE_BUSY
+/// codes that have the same low byte.
+pub(crate) fn is_busy(error: &sqlx::Error) -> bool {
+    let sqlx::Error::Database(error) = error else {
+        return false;
+    };
+    error
+        .code()
+        .and_then(|code| code.parse::<i32>().ok())
+        .is_some_and(|code| code & 0xff == 5)
 }
 
 /// Opens a private in-memory database with the full schema, for tests.

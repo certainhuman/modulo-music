@@ -37,8 +37,11 @@ Download the export when the service says it's ready.
    The export file stays on your device.
 
 Use **Try again** if sending stops. The server matches songs in the
-background and resumes after a restart. Large imports can take hours.
-Open the import to check progress. **Find** opens a search for a missing item.
+background and resumes after a restart. YouTube Music history uses the
+song details in your Takeout export. Playlist entries with only a video
+ID may need a YouTube lookup. Large Spotify and Apple Music imports can
+take hours. Open the import to check progress. **Find** opens a search
+for a missing item.
 
 ## Check the results
 

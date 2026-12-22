@@ -181,7 +181,9 @@ pub async fn create(db: &SqlitePool, account: Uuid, service: &str) -> sqlx::Resu
     Ok(Some(id))
 }
 
-/// The service of the account's import, if it is still being sent.
+/// The service of the account's import, if it is still being sent. Begin
+/// the write transaction before this read so a background write cannot
+/// invalidate the snapshot before the batch's first insert.
 async fn receiving(
     conn: &mut SqliteConnection,
     account: Uuid,
@@ -297,7 +299,7 @@ pub async fn take_plays(
     if plays.len() > MOST_PLAYS {
         return Err(TakeError::TooMany);
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let service = receiving(&mut tx, account, import).await?;
     let mut taken = 0;
     for play in plays {
@@ -360,7 +362,7 @@ pub async fn take_lists(
     }) {
         return Err(TakeError::UnknownKind);
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let service = receiving(&mut tx, account, import).await?;
     let mut taken = 0;
     for piece in pieces {

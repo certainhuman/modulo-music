@@ -54,6 +54,57 @@ async fn setup() -> Setup {
     }
 }
 
+#[tokio::test]
+async fn import_batches_wait_for_another_database_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = modulo_server::db::open(&dir.path().join("modulo.db"))
+        .await
+        .unwrap();
+    let musicbrainz = MockServer::start().await;
+    let s = TestApp::on(&musicbrainz)
+        .database(db.clone())
+        .admin()
+        .build()
+        .await;
+    let id = start(&s.router, "youtube_music").await;
+
+    // The background importer can write to the database while a new
+    // batch is arriving. Both batch routes must wait for that writer.
+    let mut writer = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE account_import SET created_at = created_at + 1")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let batches = async {
+        tokio::join!(
+            send_plays(&s.router, &id, vec![play("Song", "Artist", None, MARCH_1)],),
+            send_lists(
+                &s.router,
+                &id,
+                vec![piece(
+                    "artists",
+                    "artists",
+                    None,
+                    0,
+                    vec![json!({ "artist": "Artist" })],
+                )],
+            ),
+        )
+    };
+    tokio::pin!(batches);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut batches)
+            .await
+            .is_err(),
+        "the batches should wait for the existing writer"
+    );
+    writer.commit().await.unwrap();
+
+    let (plays, lists) = batches.await;
+    assert_eq!(plays, (StatusCode::OK, json!({ "taken": 1 })));
+    assert_eq!(lists, (StatusCode::OK, json!({ "taken": 1 })));
+}
+
 /// An ID that stands for `name`, the same each time.
 fn id_of(name: &str) -> Uuid {
     let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u128, |hash, byte| {
@@ -776,6 +827,93 @@ async fn an_album_goes_into_the_library_and_only_artists_it_shows_are_followed()
         missing["items"],
         json!([{ "title": null, "artist": "Somebody Else", "album": null }])
     );
+}
+
+#[tokio::test]
+async fn youtube_history_uses_export_metadata_and_catalog_tracks_without_lookups() {
+    let s = setup().await;
+    let track = modulo_server::links::add_songs(
+        &s.state.db,
+        &LinkPreview {
+            url: "https://music.youtube.com/watch?v=aaaaaaaaaaa".to_owned(),
+            title: "Known Song".to_owned(),
+            artist: "Known Artist".to_owned(),
+            kind: "Single".to_owned(),
+            year: None,
+            picture: None,
+            tracks: vec![LinkTrack {
+                position: 1,
+                title: "Known Song".to_owned(),
+                artist: "Known Artist".to_owned(),
+                duration_ms: Some(200_000),
+                source: "aaaaaaaaaaa".to_owned(),
+                picture: None,
+            }],
+            is_list: false,
+        },
+    )
+    .await
+    .unwrap()[0];
+
+    let id = start(&s.app, "youtube_music").await;
+    send_plays(
+        &s.app,
+        &id,
+        vec![
+            json!({ "at": MARCH_1, "ext_id": "aaaaaaaaaaa", "title": "Known Upload" }),
+            json!({
+                "at": MARCH_2, "ext_id": "bbbbbbbbbbb", "title": "Export Song",
+                "artist": "Export Artist", "album": "Export Album",
+            }),
+        ],
+    )
+    .await;
+    send_lists(
+        &s.app,
+        &id,
+        vec![piece(
+            "artists",
+            "artists",
+            None,
+            0,
+            vec![json!({ "artist": "Known Artist" })],
+        )],
+    )
+    .await;
+    finish(&s.app, &id).await;
+
+    let links = Arc::new(Links::with(Some(Box::new(UnaskedYtDlp)), None));
+    let importer = Importer::new(s.state.db.clone(), Arc::clone(&s.state.musicbrainz), links);
+    importer.work().await.unwrap();
+
+    let import = import(&s.app, &id).await;
+    assert_eq!(import["state"], "done");
+    assert_eq!(import["plays"], 2);
+    assert_eq!(
+        import["songs"],
+        json!({ "found": 2, "waiting": 0, "missing": 0 })
+    );
+    assert_eq!(import["lists"][0]["found"], 1);
+
+    let linked: Vec<(String, Option<Uuid>)> =
+        sqlx::query_as("SELECT ext_id, track_id FROM imported_song ORDER BY ext_id")
+            .fetch_all(&s.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        linked,
+        [
+            ("aaaaaaaaaaa".to_owned(), Some(track)),
+            ("bbbbbbbbbbb".to_owned(), None)
+        ]
+    );
+    let track_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM track")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    assert_eq!(track_count, 1);
+    let asked = s.server.received_requests().await.unwrap();
+    assert!(asked.is_empty(), "{asked:?}");
 }
 
 #[tokio::test]

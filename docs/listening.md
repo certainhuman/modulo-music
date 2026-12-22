@@ -32,7 +32,7 @@ time from imported history. These summaries are private to your account.
 | Imported plays | Use half the duration or four minutes, whichever is shorter. Prefer the export's track length, then the catalog's. Require 30 seconds when length is unknown. Records without a listening duration count as plays. |
 | Estimated time | For missing listening duration, estimate from the next play in the export, capped at the track's length or four minutes if unknown. |
 | Local day and hour | Use the play's recorded UTC offset. Fall back to the request's `utc_offset_min` for records without one. |
-| Song | Match catalog tracks and MusicBrainz recordings. Unmatched songs still count by exported title and artist, even without a cover. |
+| Song | Match catalog tracks and, for Spotify and Apple Music, MusicBrainz recordings. Plays without a match still count by exported title and artist, even without a cover. |
 | Album | Use the playback context, then catalog album or standalone song's release group. For unmatched imports use the exported album. |
 | Artist | Rankings use the first credited artist. An artist's own play count includes all credits. |
 | Device | Group reported devices into phone, computer, tablet, web and other. |
@@ -107,22 +107,25 @@ playlists it cannot classify.
 
 ### Matching and completion
 
-The server resumes unfinished imports after a restart. It checks songs
-one at a time, using half the configured MusicBrainz request rate.
-Matching is approximate. The server can miss a song or match another
-recording with similar metadata.
+The server resumes unfinished imports after a restart and checks for
+existing catalog tracks first.
 
-1. Check the catalog by YouTube video ID, then title and artist. Search
-   MusicBrainz using separate title and artist fields. Ignore edition
-   labels like “Remastered 2011” but compare performance versions,
-   artist and known durations.
-2. For history alone, store a matched recording ID without importing
-   a catalog track. Keep unmatched plays for statistics.
-3. For playlists and likes, also check the named album or matching
-   duration. Import a matched track. Direct YouTube Music search can
-   supply a title and artist match if MusicBrainz has none.
-4. For YouTube Music lists, use the original video ID. Resolve missing
-   names from the export or the source page using yt-dlp.
+- **YouTube Music:** Check the video ID, then the title and artist. For
+  history, use the export's metadata for plays without a catalog track.
+  For playlists and likes, add new tracks by video ID and use yt-dlp to
+  read the source page if the export lacks a title. Direct YouTube Music
+  search can find a playlist or liked song by title and artist if there
+  is no usable video ID.
+- **Spotify and Apple Music:** Search MusicBrainz one song at a time,
+  using half the configured request rate. Ignore edition labels like
+  “Remastered 2011” but compare performance versions, artist and known
+  durations. For history, keep the matched recording ID. For playlists
+  and likes, also check the named album or matching duration before
+  importing a track. Direct YouTube Music search can supply a title and
+  artist match if MusicBrainz has none.
+
+History alone creates no catalog tracks. Matching by name can miss a
+song or pick another recording with similar metadata.
 
 Once matching finishes for a list, the server creates it from found
 items in order. It preserves available added dates and numbers duplicate

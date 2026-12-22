@@ -490,6 +490,10 @@ are `found`, `waiting` and `missing`. Each list also has those counts, `id`,
 `kind`, `name`, `items`, nullable `playlist_id` and `made`. `made` is true
 once the server finishes processing that list.
 
+YouTube Music history songs with a video ID and title can count as
+`found` using the export metadata alone. Playlist and liked items count
+as `found` when they have a catalog track.
+
 `DELETE /me/imports/{id}` removes the import record and its plays (204).
 Created playlists, favorites, saved albums and follows remain.
 

@@ -88,11 +88,15 @@ impl From<SongRow> for Song {
 }
 
 impl Song {
+    fn is_youtube_music(&self) -> bool {
+        self.service == "youtube_music"
+    }
+
     /// The YouTube video it is, for a song of YouTube Music's.
     fn video(&self) -> Option<&str> {
         self.ext_id
             .as_deref()
-            .filter(|id| self.service == "youtube_music" && is_video_id(id))
+            .filter(|id| self.is_youtube_music() && is_video_id(id))
     }
 
     /// What the export means by its names, where it has them.
@@ -276,7 +280,7 @@ impl Importer {
             "SELECT s.id, s.service, s.title, s.artist, s.album, s.ext_id, s.duration_ms
              FROM imported_song s
              WHERE s.track_id IS NULL AND s.list_tried = 0
-               AND EXISTS (SELECT 1 FROM imported_list_item i WHERE i.song_id = s.id)
+               AND s.id IN (SELECT song_id FROM imported_list_item WHERE song_id IS NOT NULL)
              ORDER BY s.rowid LIMIT 1",
         )
         .fetch_optional(&self.db)
@@ -295,14 +299,15 @@ impl Importer {
         Ok(waiting.map(|row| (row.into(), false)))
     }
 
-    /// Looks for one song, and writes down what was found, or that
-    /// nothing was: the catalog first, then MusicBrainz, then, for a list's
-    /// song, YouTube Music.
+    /// Looks for one song and writes down what was found. YouTube Music
+    /// history can use the export itself, and its lists can use the video.
+    /// For other services, ask MusicBrainz when the catalog has no match.
     async fn settle(&self, song: &Song, listed: bool) -> Result<(), WorkError> {
         let mut found = Found::default();
         let named = song.named();
+        let video = song.video();
 
-        if let Some(video) = song.video() {
+        if let Some(video) = video {
             found.track = track_of_video(&self.db, video).await?;
         }
         if found.track.is_none()
@@ -313,10 +318,14 @@ impl Importer {
 
         if found.track.is_some() {
             // The catalog's own: nothing is asked of anyone.
-        } else if listed && let Some(video) = song.video() {
+        } else if listed && let Some(video) = video {
             // A list's song from YouTube Music is that very video.
             self.bring_in_video(song, video, named.as_ref(), &mut found)
                 .await?;
+        } else if song.is_youtube_music() {
+            if listed && let Some(named) = &named {
+                found.track = self.youtube_music_song(named).await?;
+            }
         } else if let Some(named) = &named {
             let answer = self.ask_musicbrainz(named).await?;
             if listed && let Some(chosen) = matching::choose_recording(named, &answer, Rule::Strict)
@@ -348,6 +357,7 @@ impl Importer {
             let by = named.as_ref().map(|named| named.artist.as_str());
             (found.recording, found.artist) = ids_of_track(&self.db, track, by).await?;
         }
+        let identified_in_history = !listed && video.is_some() && named.is_some();
         sqlx::query(
             "UPDATE imported_song SET
                  track_id = COALESCE(?1, track_id),
@@ -365,7 +375,7 @@ impl Importer {
         .bind(found.track)
         .bind(found.recording)
         .bind(found.artist)
-        .bind(found.track.is_some() || found.recording.is_some())
+        .bind(found.track.is_some() || found.recording.is_some() || identified_in_history)
         .bind(listed)
         .bind(unix_secs())
         .bind(found.title)
@@ -825,7 +835,8 @@ impl Importer {
         .bind(import)
         .fetch_all(&self.db)
         .await?;
-        // And the catalog's artists credited on its songs and albums there.
+        // And the catalog's artists credited on its songs and albums there,
+        // including tracks identified by YouTube Music history.
         let credited: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT DISTINCT a.id, a.name FROM artist a
              WHERE a.id IN (SELECT ta.artist_id FROM track_artist ta
@@ -833,6 +844,11 @@ impl Importer {
                             JOIN imported_list_item i ON i.song_id = s.id
                             JOIN imported_list l ON l.id = i.list_id
                             WHERE l.import_id = ?1
+                            UNION
+                            SELECT ta.artist_id FROM track_artist ta
+                            JOIN imported_song s ON s.track_id = ta.track_id
+                            JOIN imported_play p ON p.song_id = s.id
+                            WHERE p.import_id = ?1 AND s.service = 'youtube_music'
                             UNION
                             SELECT aa.artist_id FROM album_artist aa
                             JOIN imported_list_item i ON i.found = aa.album_id

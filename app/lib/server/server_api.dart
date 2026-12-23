@@ -1494,7 +1494,7 @@ class ServerApi {
   /// read back with [parseFavorites].
   Future<Json> favoritesDocument() => _get(['api', 'v1', 'favorites']);
 
-  /// Albums the signed-in person may like, as the server sent them.
+  /// Home recommendations for the signed-in person, as the server sent them.
   Future<Json> recommendationsDocument() =>
       _get(['api', 'v1', 'recommendations']);
 

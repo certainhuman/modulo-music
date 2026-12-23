@@ -20,8 +20,8 @@
 //!   offset from UTC it was made with, and for a play with none, by the
 //!   one the request gives.
 //!
-//! Nothing here is read by anything else: what is popular on the server,
-//! what is recommended and what is kept go by `play` alone, as before.
+//! Home can use imported plays for the listener's recommendations.
+//! Server-wide popularity, radio and retention still use `play`.
 
 pub mod facts;
 pub mod window;

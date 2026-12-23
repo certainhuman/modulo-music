@@ -6,6 +6,7 @@ use crate::support::get;
 use axum::Router;
 use axum::http::StatusCode;
 use modulo_server::discover::{Discovery, Round};
+use modulo_server::imports::{self, PlayIn};
 use modulo_server::listenbrainz::ListenBrainz;
 use modulo_server::{AppState, api, auth};
 use serde_json::{Value, json};
@@ -173,6 +174,128 @@ fn titles(section: &Value) -> Vec<&str> {
 async fn nothing_played_nothing_recommended() {
     let server = server().await;
     assert!(server.sections().await.is_empty());
+}
+
+#[tokio::test]
+async fn imported_plays_supply_personal_album_recommendations() {
+    let server = server().await;
+    let db = &server.state.db;
+    let radiohead = artist(db, "Radiohead", Some(RADIOHEAD)).await;
+    let (_, track) = album(db, radiohead, "OK Computer", "1997").await;
+    album(db, radiohead, "Kid A", "2000").await;
+    let id = imports::create(db, server.admin, "youtube_music")
+        .await
+        .unwrap()
+        .unwrap();
+    imports::take_plays(
+        db,
+        server.admin,
+        id,
+        &[PlayIn {
+            at: modulo_server::time::unix_ms() - 3600_000,
+            title: Some("OK Computer, track one".to_owned()),
+            artist: Some("Radiohead".to_owned()),
+            ext_id: Some("abcdefghijk".to_owned()),
+            ..PlayIn::default()
+        }],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE imported_song SET track_id = ?")
+        .bind(track)
+        .execute(db)
+        .await
+        .unwrap();
+    assert!(server.sections().await.is_empty());
+    imports::finish(db, server.admin, id).await.unwrap();
+
+    let sections = server.sections().await;
+    assert_eq!(titles(section(&sections, "jump_back_in")), ["OK Computer"]);
+    assert_eq!(titles(section(&sections, "your_artists")), ["Kid A"]);
+    let other = account(db, "someone else").await;
+    let other_home = modulo_server::discover::recommend(db, other, true)
+        .await
+        .unwrap();
+    assert!(other_home.sections.is_empty());
+}
+
+#[tokio::test]
+async fn youtube_history_offers_replayable_videos_without_catalog_tracks() {
+    let musicbrainz = MockServer::start().await;
+    let server = crate::support::TestApp::on(&musicbrainz)
+        .admin()
+        .ytdlp(Some("yt-dlp".into()))
+        .build()
+        .await;
+    let db = &server.state.db;
+    let admin: Uuid = sqlx::query_scalar("SELECT id FROM account WHERE username = 'admin'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let now = modulo_server::time::unix_ms();
+    let watched = |id: &str, title: &str, ago: i64| PlayIn {
+        at: now - ago,
+        title: Some(title.to_owned()),
+        ext_id: Some(id.to_owned()),
+        ..PlayIn::default()
+    };
+    let id = imports::create(db, admin, "youtube_music")
+        .await
+        .unwrap()
+        .unwrap();
+    imports::take_plays(
+        db,
+        admin,
+        id,
+        &[
+            watched("aaaaaaaaaaa", "Once", 1000),
+            watched("bbbbbbbbbbb", "Twice", 2000),
+            watched("bbbbbbbbbbb", "Twice", 3000),
+        ],
+    )
+    .await
+    .unwrap();
+    imports::finish(db, admin, id).await.unwrap();
+
+    let (status, home) = get(&server.router, "/api/v1/recommendations").await;
+    assert_eq!(status, StatusCode::OK, "{home}");
+    let sections = home["sections"].as_array().unwrap();
+    let jump = section(sections, "jump_back_in");
+    assert_eq!(jump["albums"], json!([]));
+    let songs = jump["songs"].as_array().unwrap();
+    assert_eq!(songs.len(), 2);
+    assert_eq!(songs[0]["video_id"], "aaaaaaaaaaa");
+    assert_eq!(songs[0]["title"], "Once");
+    assert_eq!(songs[0]["last_played"], now - 1000);
+    assert_eq!(songs[0]["track_id"], Value::Null);
+    assert_eq!(songs[1]["title"], "Twice");
+
+    // Once the catalog gains the song through its source, Home offers
+    // its album in the same place and uses the earlier imported plays.
+    let artist = artist(db, "A musician", None).await;
+    let (_, track) = album(db, artist, "Once", "2026").await;
+    sqlx::query("INSERT INTO track_source (track_id, source) VALUES (?, 'aaaaaaaaaaa')")
+        .bind(track)
+        .execute(db)
+        .await
+        .unwrap();
+    let (status, home) = get(&server.router, "/api/v1/recommendations").await;
+    assert_eq!(status, StatusCode::OK, "{home}");
+    let jump = section(home["sections"].as_array().unwrap(), "jump_back_in");
+    assert_eq!(titles(jump), ["Once"]);
+    assert_eq!(jump["albums"][0]["last_played"], now - 1000);
+    assert_eq!(jump["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(jump["songs"][0]["title"], "Twice");
+
+    let other = account(db, "someone else").await;
+    assert!(
+        modulo_server::discover::recommend(db, other, true)
+            .await
+            .unwrap()
+            .sections
+            .is_empty()
+    );
+    assert!(musicbrainz.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

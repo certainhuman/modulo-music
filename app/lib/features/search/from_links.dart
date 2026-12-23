@@ -249,20 +249,7 @@ class _YoutubeMusicTileState extends ConsumerState<YoutubeMusicTile> {
       }),
     );
     final what = _what;
-    // As the queue would hold it on its own.
-    final item = QueueItem(
-      track: Track(
-        id: 'link:${song.videoId}',
-        title: song.title,
-        duration: song.duration,
-        artists: [ArtistCredit(name: song.artist)],
-        renditions: const [],
-      ),
-      albumTitle: song.album ?? '',
-      page: song.link,
-      songSource: song.videoId,
-      picture: picture,
-    );
+    final item = QueueItem.youtubeMusic(song);
     final albumLink = song.albumLink;
     return TrackRow(
       drag: songPlayable(item, trackId: trackId),

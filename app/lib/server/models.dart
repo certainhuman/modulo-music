@@ -1361,6 +1361,7 @@ class Suggestion {
     this.musicbrainzId,
     this.year,
     this.released,
+    this.lastPlayed,
   });
 
   factory Suggestion.fromJson(Json json) => Suggestion(
@@ -1370,6 +1371,7 @@ class Suggestion {
     artist: json['artist'] as String,
     year: json['year'] as String?,
     released: json['released'] as String?,
+    lastPlayed: json['last_played'] as int?,
     playable: json['playable'] as bool,
   );
 
@@ -1382,6 +1384,9 @@ class Suggestion {
 
   /// The day it came out, `YYYY-MM-DD`, for a new release.
   final String? released;
+
+  /// The last play in Unix milliseconds, for Jump back in.
+  final int? lastPlayed;
 
   /// Whether the server has audio for any of its tracks.
   final bool playable;
@@ -1414,6 +1419,7 @@ class RecommendationSection {
     required this.title,
     required this.albums,
     this.artists = const [],
+    this.youtubeSongs = const [],
   });
 
   factory RecommendationSection.fromJson(Json json) => RecommendationSection(
@@ -1422,6 +1428,10 @@ class RecommendationSection {
     albums: _list(json['albums'], Suggestion.fromJson),
     artists: switch (json['artists']) {
       final List<dynamic> artists => _list(artists, ArtistSuggestion.fromJson),
+      _ => const [],
+    },
+    youtubeSongs: switch (json['songs']) {
+      final List<dynamic> songs => _list(songs, YoutubeMusicSong.fromJson),
       _ => const [],
     },
   );
@@ -1434,6 +1444,9 @@ class RecommendationSection {
 
   /// For a section of artists rather than albums.
   final List<ArtistSuggestion> artists;
+
+  /// Songs to revisit alongside recently played albums.
+  final List<YoutubeMusicSong> youtubeSongs;
 }
 
 /// Someone else on the server.
@@ -2776,8 +2789,7 @@ class ArtistPage {
   final List<ListedTrack> popular;
 }
 
-/// A song YouTube Music has that MusicBrainz does not, as a search offers
-/// it.
+/// A YouTube Music song from search or imported listening history.
 class YoutubeMusicSong {
   const YoutubeMusicSong({
     required this.videoId,
@@ -2790,6 +2802,7 @@ class YoutubeMusicSong {
     this.picture,
     this.trackId,
     this.catalogAlbumId,
+    this.lastPlayed,
   });
 
   factory YoutubeMusicSong.fromJson(Json json) => YoutubeMusicSong(
@@ -2800,6 +2813,7 @@ class YoutubeMusicSong {
     albumLink: json['album_link'] as String?,
     trackId: json['track_id'] as String?,
     catalogAlbumId: json['catalog_album_id'] as String?,
+    lastPlayed: json['last_played'] as int?,
     duration: switch (json['duration_ms'] as int?) {
       final ms? => Duration(milliseconds: ms),
       null => null,
@@ -2825,6 +2839,9 @@ class YoutubeMusicSong {
 
   /// The album of the catalog that track is on.
   final String? catalogAlbumId;
+
+  /// The last play in Unix milliseconds, for Jump back in.
+  final int? lastPlayed;
 
   /// Its picture's address on YouTube's own sites.
   final String? picture;

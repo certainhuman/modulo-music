@@ -52,8 +52,10 @@ Music imports can take hours. Open the import to check progress.
   match artists in your imported YouTube Music history. If you already
   imported that history, you can import just **Artists** to try those
   matches.
-- Even unmatched plays can count toward your statistics. Imported history
-  doesn't change server popularity rankings, recommendations or radio.
+- Even unmatched plays can count toward your statistics. Imported plays
+  can also shape your Home recommendations. With YouTube playback
+  enabled, songs from your YouTube Music history appear alongside other
+  recently played music on Home.
 
 Importing again skips duplicate plays and appends missing songs to
 playlists previously imported from the same service under the same name.

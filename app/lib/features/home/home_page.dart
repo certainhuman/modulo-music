@@ -5,7 +5,10 @@ import 'package:modulo/art/art.dart';
 import 'package:modulo/features/library/album_actions.dart';
 import 'package:modulo/features/library/list_actions.dart';
 import 'package:modulo/features/library/playlist_actions.dart';
+import 'package:modulo/features/library/song_menu.dart' show songPlayable;
 import 'package:modulo/features/search/album_cover.dart';
+import 'package:modulo/features/search/from_links.dart'
+    show linkPreviewProvider;
 import 'package:modulo/features/year/year.dart';
 import 'package:modulo/features/year/year_arrival.dart';
 import 'package:modulo/features/year/year_story.dart';
@@ -38,6 +41,7 @@ final recommendationsProvider = FutureProvider<List<RecommendationSection>>(
 
 /// Albums added to the library most lately.
 const _recentlyAdded = 12;
+const _maxShortcuts = 8;
 
 /// Rows of covers to start from: albums played lately and added lately,
 /// what artists followed have just released, albums and artists to try.
@@ -165,8 +169,8 @@ class HomePage extends ConsumerWidget {
 }
 
 /// The places at the top of Home, up to eight: the year just over, while
-/// it is the December it arrived in and it has been opened; favorite songs, the albums played
-/// lately, playlists, then the albums added lately; each once.
+/// it is the December it arrived in and it has been opened; favorite songs,
+/// music played lately, playlists, then the albums added lately; each once.
 List<Shortcut> _shortcuts(
   BuildContext context,
   WidgetRef ref,
@@ -176,6 +180,7 @@ List<Shortcut> _shortcuts(
   final favorites = ref.watch(favoritesProvider).value ?? const [];
   final playlists = ref.watch(playlistsProvider).value ?? const [];
   final playable = ref.watch(playableNowProvider);
+  final streaming = ref.watch(canStreamProvider);
   final notHere = notHereWords(
     downloads: ref.watch(downloadsAvailableProvider),
   );
@@ -202,6 +207,51 @@ List<Shortcut> _shortcuts(
       title: title,
     ),
   );
+
+  Shortcut song(YoutubeMusicSong song) {
+    final preview = streaming
+        ? ref.watch(linkPreviewProvider(song.link)).value
+        : null;
+    final track = preview?.tracks
+        .where((track) => track.source == song.videoId)
+        .firstOrNull;
+    final page = track == null ? null : preview;
+    final artist = switch (track?.artist) {
+      final name? when name.isNotEmpty => name,
+      _ => song.artist,
+    };
+    final picture =
+        page?.picture ??
+        track?.picture ??
+        song.picture ??
+        'https://i.ytimg.com/vi/${song.videoId}/hqdefault.jpg';
+    final item = QueueItem.youtubeMusic(
+      YoutubeMusicSong(
+        videoId: song.videoId,
+        title: track?.title ?? song.title,
+        artist: artist,
+        album: page?.kind == 'Album' ? page?.title : song.album,
+        duration: track?.duration ?? song.duration,
+        picture: picture,
+      ),
+    );
+    return Shortcut(
+      title: item.track.title,
+      art: CoverArt(ArtSource.remote(picture)),
+      place: LinkPlace(
+        link: song.link,
+        title: page?.title ?? item.track.title,
+        artist: artist,
+        picture: picture,
+        year: page?.year,
+        kind: page?.kind ?? 'Single',
+      ),
+      play: () =>
+          ref.read(playbackProvider.notifier).playList([item], startAt: 0),
+      notHere: streaming ? null : notHere,
+      drag: songPlayable(item, trackId: song.trackId),
+    );
+  }
 
   if (ref.watch(yearOnHomeProvider) case (
     :final year,
@@ -236,10 +286,24 @@ List<Shortcut> _shortcuts(
     );
   }
   for (final section in sections.where((s) => s.kind == 'jump_back_in')) {
-    for (final suggestion in section.albums) {
-      if (suggestion.catalogId case final id?) {
-        add(album(id, suggestion.title, suggestion.musicbrainzId));
-      }
+    final recent =
+        [
+          for (final suggestion in section.albums)
+            if (suggestion.catalogId case final id?)
+              (
+                at: suggestion.lastPlayed ?? 0,
+                make: () =>
+                    album(id, suggestion.title, suggestion.musicbrainzId),
+              ),
+          for (final suggestion in section.youtubeSongs)
+            (at: suggestion.lastPlayed ?? 0, make: () => song(suggestion)),
+        ].indexed.toList()..sort((a, b) {
+          final byPlay = b.$2.at.compareTo(a.$2.at);
+          return byPlay == 0 ? a.$1.compareTo(b.$1) : byPlay;
+        });
+    for (final (_, entry) in recent) {
+      if (shortcuts.length >= _maxShortcuts) break;
+      add(entry.make());
     }
   }
   for (final playlist in playlists.take(4)) {
@@ -261,7 +325,7 @@ List<Shortcut> _shortcuts(
   for (final recent in added) {
     add(album(recent.id, recent.title, recent.musicbrainzId));
   }
-  return shortcuts.take(8).toList();
+  return shortcuts.take(_maxShortcuts).toList();
 }
 
 /// A section of suggested albums: from the catalog, or to be added.

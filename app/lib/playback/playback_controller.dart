@@ -73,7 +73,22 @@ class QueueItem {
        albumId = null,
        recording = upcoming.musicbrainzId;
 
-  /// From a track in a list of the person's own, such as a playlist.
+  /// A YouTube Music song whose video ID is already known.
+  QueueItem.youtubeMusic(YoutubeMusicSong song)
+    : this(
+        track: Track(
+          id: 'link:${song.videoId}',
+          title: song.title,
+          duration: song.duration,
+          artists: [ArtistCredit(name: song.artist)],
+          renditions: const [],
+        ),
+        albumTitle: song.album ?? '',
+        page: song.link,
+        songSource: song.videoId,
+        picture: song.picture,
+      );
+
   /// A song of a page at a link (a YouTube Music album, a playlist) that
   /// the server adds only once it plays: until then it stands for itself,
   /// and nothing of the page is in the catalog.
@@ -97,6 +112,7 @@ class QueueItem {
           ? preview.picture ?? song.picture
           : song.picture ?? preview.picture;
 
+  /// From a track in a list of the person's own, such as a playlist.
   QueueItem.listed(
     ListedTrack listed, {
     this.fromRadio = false,

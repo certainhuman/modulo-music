@@ -13,12 +13,15 @@ use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::catalog::store;
+use crate::fetch::ytdlp::is_video_id;
 use crate::listenbrainz::ListenBrainz;
+use crate::listening::imported_counts;
 use crate::locks::{read, write};
 use crate::musicbrainz::MusicBrainz;
 use crate::time::{since_epoch, unix_ms, unix_secs};
@@ -64,6 +67,9 @@ pub struct Suggestion {
     /// The whole date, for a new release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub released: Option<String>,
+    /// The last play in Unix milliseconds, for Jump back in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<i64>,
     /// Whether the server has audio for any of its tracks.
     pub playable: bool,
 }
@@ -87,6 +93,9 @@ pub struct Section {
     /// For a section of artists rather than albums.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub artists: Vec<ArtistSuggestion>,
+    /// Songs to revisit that have no catalog album to show.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub songs: Vec<HistorySong>,
 }
 
 impl Section {
@@ -96,6 +105,7 @@ impl Section {
             title: title.into(),
             albums,
             artists: Vec::new(),
+            songs: Vec::new(),
         }
     }
 }
@@ -103,6 +113,40 @@ impl Section {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Recommendations {
     pub sections: Vec<Section>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct HistorySong {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub track_id: Option<Uuid>,
+    pub last_played: i64,
+}
+
+/// Plays that can be linked to a catalog track, for one account's Home.
+/// Bind the account as ?1. A null account reads no imported plays.
+macro_rules! imported_track_plays {
+    () => {
+        concat!(
+            "SELECT COALESCE(t1.id, t2.id, t3.id) AS track_id, p.played_at
+             FROM imported_play p
+             JOIN account_import i ON i.id = p.import_id
+             JOIN imported_song s ON s.id = p.song_id
+             LEFT JOIN track t1 ON t1.id = s.track_id
+             LEFT JOIN track t2 ON s.track_id IS NULL AND t2.mb_recording_id = s.mb_recording_id
+             LEFT JOIN track t3 ON t1.id IS NULL AND t2.id IS NULL
+               AND s.service = 'youtube_music' AND t3.id = (
+                 SELECT src.track_id FROM track_source src
+                 WHERE src.source = s.ext_id ORDER BY src.track_id LIMIT 1
+               )
+             WHERE p.account_id = ?1 AND i.state <> 'receiving'
+               AND COALESCE(t1.id, t2.id, t3.id) IS NOT NULL AND ",
+            imported_counts!("COALESCE(t1.duration_ms, t2.duration_ms, t3.duration_ms)")
+        )
+    };
 }
 
 /// One of the artists someone listens to most.
@@ -118,14 +162,18 @@ struct Seed {
 async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Result<Vec<Seed>> {
     let now_ms = unix_ms();
     let since = now_ms - PLAYS_SINCE.as_millis() as i64;
-    sqlx::query_as(
-        "WITH heard AS (
-             SELECT track_id, SUM(1.0 / (1.0 + (?1 - played_at) / ?2)) AS weight
-             FROM play
-             WHERE played_at > ?3 AND (?4 IS NULL OR account_id = ?4)
+    sqlx::query_as(concat!(
+        "WITH plays AS (
+             SELECT track_id, played_at FROM play WHERE ?1 IS NULL OR account_id = ?1
+             UNION ALL ",
+        imported_track_plays!(),
+        "
+         ), heard AS (
+             SELECT track_id, SUM(1.0 / (1.0 + (?2 - played_at) / ?3)) AS weight
+             FROM plays WHERE played_at > ?4
              GROUP BY track_id
              UNION ALL
-             SELECT track_id, ?5 FROM favorite_track WHERE ?4 IS NULL OR account_id = ?4
+             SELECT track_id, ?5 FROM favorite_track WHERE ?1 IS NULL OR account_id = ?1
          )
          SELECT a.id, a.mb_artist_id, a.name
          FROM heard h
@@ -133,12 +181,12 @@ async fn seeds(db: &SqlitePool, account: Option<Uuid>, limit: u32) -> sqlx::Resu
          JOIN artist a ON a.id = ta.artist_id
          GROUP BY a.id
          ORDER BY SUM(h.weight) DESC, a.name
-         LIMIT ?6",
-    )
+         LIMIT ?6"
+    ))
+    .bind(account)
     .bind(now_ms)
     .bind(HALF_LIFE_MS)
     .bind(since)
-    .bind(account)
     .bind(FAVORITE_WEIGHT)
     .bind(limit)
     .fetch_all(db)
@@ -180,6 +228,7 @@ async fn catalog_albums(db: &SqlitePool, ids: &[Uuid]) -> sqlx::Result<Vec<Sugge
                 artist: row.artist.unwrap_or_default(),
                 year: year(row.first_release_date.as_deref()),
                 released: None,
+                last_played: None,
                 playable: row.playable,
             });
         }
@@ -191,11 +240,11 @@ fn year(date: Option<&str>) -> Option<String> {
     date.and_then(|date| date.get(..4)).map(str::to_owned)
 }
 
-/// Albums by `artists` that `account` has not played any of.
+/// Albums by `artists` outside the listener's play history.
 async fn more_from(
     db: &SqlitePool,
-    account: Uuid,
     artists: &[Seed],
+    played: &HashSet<Uuid>,
 ) -> sqlx::Result<Vec<Suggestion>> {
     let mut ids: Vec<Uuid> = Vec::new();
     for artist in artists {
@@ -203,19 +252,14 @@ async fn more_from(
             "SELECT DISTINCT aa.album_id
              FROM album_artist aa
              JOIN album a ON a.id = aa.album_id
-             WHERE aa.artist_id = ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM album_track at JOIN play p ON p.track_id = at.track_id
-                   WHERE at.album_id = aa.album_id AND p.account_id = ?2
-               )
+             WHERE aa.artist_id = ?
              ORDER BY a.first_release_date DESC",
         )
         .bind(artist.id)
-        .bind(account)
         .fetch_all(db)
         .await?;
         for album in albums {
-            if !ids.contains(&album) && ids.len() < SECTION_SIZE {
+            if !played.contains(&album) && !ids.contains(&album) && ids.len() < SECTION_SIZE {
                 ids.push(album);
             }
         }
@@ -270,6 +314,7 @@ async fn like(db: &SqlitePool, seed: Uuid, skip: &HashSet<Uuid>) -> sqlx::Result
             artist: name.clone(),
             year: year(date.as_deref()),
             released: None,
+            last_played: None,
             playable: false,
         }));
     }
@@ -277,21 +322,60 @@ async fn like(db: &SqlitePool, seed: Uuid, skip: &HashSet<Uuid>) -> sqlx::Result
     Ok(albums)
 }
 
-/// The albums `account` played lately, the most recent first.
-async fn jump_back_in(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Suggestion>> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT at.album_id
-         FROM play p JOIN album_track at ON at.track_id = p.track_id
-         WHERE p.account_id = ?
+/// The albums `account` has played, most recent first.
+async fn played_albums(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<(Uuid, i64)>> {
+    sqlx::query_as(concat!(
+        "WITH plays AS (
+             SELECT track_id, played_at FROM play WHERE account_id = ?1
+             UNION ALL ",
+        imported_track_plays!(),
+        "
+         )
+         SELECT at.album_id, MAX(p.played_at)
+         FROM plays p JOIN album_track at ON at.track_id = p.track_id
          GROUP BY at.album_id
-         ORDER BY MAX(p.played_at) DESC
-         LIMIT ?",
-    )
+         ORDER BY MAX(p.played_at) DESC, at.album_id"
+    ))
     .bind(account)
-    .bind(SECTION_SIZE as i64)
     .fetch_all(db)
-    .await?;
-    catalog_albums(db, &ids).await
+    .await
+}
+
+/// Recently played YouTube Music songs without a catalog album to revisit.
+async fn youtube_history(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<HistorySong>> {
+    let mut rows = sqlx::query_as::<_, HistorySong>(concat!(
+        "SELECT s.ext_id AS video_id, s.title, COALESCE(s.artist, '') AS artist,
+                s.album, COALESCE(s.duration_ms, t.duration_ms) AS duration_ms, t.id AS track_id,
+                MAX(p.played_at) AS last_played
+         FROM imported_play p JOIN imported_song s ON s.id = p.song_id
+         JOIN account_import i ON i.id = p.import_id
+         LEFT JOIN track t ON t.id = s.track_id
+           OR (s.track_id IS NULL AND t.mb_recording_id = s.mb_recording_id)
+         WHERE p.account_id = ?1 AND s.service = 'youtube_music' AND i.state <> 'receiving'
+           AND s.ext_id IS NOT NULL AND s.title IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM album_track at WHERE at.track_id = t.id)
+           AND (t.id IS NOT NULL OR NOT EXISTS (
+               SELECT 1 FROM track_source src JOIN album_track at ON at.track_id = src.track_id
+               WHERE src.source = s.ext_id
+           ))
+           AND ",
+        imported_counts!("t.duration_ms"),
+        "
+         GROUP BY s.id
+         ORDER BY last_played DESC, s.id"
+    ))
+    .bind(account)
+    .fetch(db);
+    let mut songs = Vec::with_capacity(SECTION_SIZE);
+    while songs.len() < SECTION_SIZE {
+        let Some(song) = rows.try_next().await? else {
+            break;
+        };
+        if is_video_id(&song.video_id) {
+            songs.push(song);
+        }
+    }
+    Ok(songs)
 }
 
 /// The date, as MusicBrainz writes them, from which a release is new.
@@ -358,6 +442,7 @@ async fn new_releases(db: &SqlitePool, account: Uuid) -> sqlx::Result<Vec<Sugges
                 artist,
                 year: year(date.as_deref()),
                 released: date,
+                last_played: None,
                 playable,
             },
         )
@@ -418,14 +503,32 @@ async fn artists_to_try(
 }
 
 /// What to suggest to `account`. Sections with nothing in them are left out.
-pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommendations> {
+pub async fn recommend(
+    db: &SqlitePool,
+    account: Uuid,
+    youtube_playback: bool,
+) -> sqlx::Result<Recommendations> {
     let seeds = seeds(db, Some(account), SEED_ARTISTS).await?;
+    let played = played_albums(db, account).await?;
+    let recent_ids: Vec<_> = played
+        .iter()
+        .take(SECTION_SIZE)
+        .map(|&(id, _)| id)
+        .collect();
+    let mut recent = catalog_albums(db, &recent_ids).await?;
+    for album in &mut recent {
+        album.last_played = played
+            .iter()
+            .find(|&&(id, _)| Some(id) == album.catalog_id)
+            .map(|&(_, at)| at);
+    }
+    let played: HashSet<_> = played.into_iter().map(|(id, _)| id).collect();
+    let mut jump_back_in = Section::of_albums("jump_back_in", "Jump back in", recent);
+    if youtube_playback {
+        jump_back_in.songs = youtube_history(db, account).await?;
+    }
     let mut sections = vec![
-        Section::of_albums(
-            "jump_back_in",
-            "Jump back in",
-            jump_back_in(db, account).await?,
-        ),
+        jump_back_in,
         Section::of_albums(
             "new_releases",
             "New from artists you follow",
@@ -434,7 +537,7 @@ pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommend
         Section::of_albums(
             "your_artists",
             "More from artists you play",
-            more_from(db, account, &seeds).await?,
+            more_from(db, &seeds, &played).await?,
         ),
     ];
     let skip: HashSet<Uuid> = seeds.iter().filter_map(|seed| seed.mb_artist_id).collect();
@@ -453,8 +556,11 @@ pub async fn recommend(db: &SqlitePool, account: Uuid) -> sqlx::Result<Recommend
         title: "Artists you might like".into(),
         albums: Vec::new(),
         artists: artists_to_try(db, account, &seeds).await?,
+        songs: Vec::new(),
     });
-    sections.retain(|section| !section.albums.is_empty() || !section.artists.is_empty());
+    sections.retain(|section| {
+        !section.albums.is_empty() || !section.artists.is_empty() || !section.songs.is_empty()
+    });
     Ok(Recommendations { sections })
 }
 

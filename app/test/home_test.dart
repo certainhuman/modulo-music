@@ -4,10 +4,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:modulo/art/art.dart';
 import 'package:modulo/features/home/shortcuts.dart';
 import 'package:modulo/playback/playback_controller.dart';
 import 'package:modulo/shell/adaptive_shell.dart';
 import 'package:modulo/shell/destination.dart';
+import 'package:modulo/shell/page_stack.dart';
+import 'package:modulo/widgets/collection_page.dart';
 import 'package:modulo/widgets/cover_grid.dart';
 import 'package:modulo/widgets/shelf.dart';
 
@@ -189,6 +192,115 @@ void main() {
     expect(currentSection(tester).index, Destination.home.index);
     expect(find.text('Recently added'), findsOneWidget);
   });
+
+  testWidgets('Home uses YouTube metadata in its regular shortcuts', (
+    tester,
+  ) async {
+    const cover = 'https://lh3.googleusercontent.com/song-cover';
+    final server = FakeServer()
+      ..streamingAvailable = true
+      ..linkSongs = [(paranoidAndroidTrackId, 'abcdefghijk')]
+      ..linkPreview = {
+        'url': 'https://www.youtube.com/watch?v=abcdefghijk',
+        'title': 'An album from YouTube',
+        'artist': 'Artist from YouTube',
+        'kind': 'Album',
+        'year': '2026',
+        'picture': cover,
+        'tracks': [
+          {
+            'position': 1,
+            'title': 'Song from YouTube',
+            'artist': 'Artist from YouTube',
+            'duration_ms': 180000,
+            'source': 'abcdefghijk',
+          },
+        ],
+      }
+      ..recommendations = {
+        'sections': [
+          {
+            'kind': 'jump_back_in',
+            'title': 'Jump back in',
+            'albums': [
+              _album(
+                title: 'OK Computer',
+                artist: 'Radiohead',
+                catalogId: okComputerAlbumId,
+              )..['last_played'] = 1000,
+            ],
+            'songs': [
+              {
+                'video_id': 'abcdefghijk',
+                'title': 'An imported song',
+                'artist': 'An imported artist',
+                'last_played': 2000,
+              },
+            ],
+          },
+        ],
+      };
+    await pumpApp(tester, desktop, server: server, start: Destination.home);
+
+    final grid = tester.widget<ShortcutGrid>(find.byType(ShortcutGrid));
+    final recent = grid.shortcuts
+        .map((shortcut) => shortcut.title)
+        .where(
+          (title) => title == 'Song from YouTube' || title == 'OK Computer',
+        );
+    expect(recent, ['Song from YouTube', 'OK Computer']);
+    expect(find.text('From your YouTube Music history'), findsNothing);
+    final song = grid.shortcuts.firstWhere(
+      (item) => item.title == 'Song from YouTube',
+    );
+    expect((song.art as CoverArt).source, const ArtSource.remote(cover));
+    final page = song.place as LinkPlace;
+    expect(page.title, 'An album from YouTube');
+    expect(page.artist, 'Artist from YouTube');
+    expect(page.year, '2026');
+    song.play!();
+    await tester.pumpAndSettle();
+    expect(_playback(tester).current?.track.id, paranoidAndroidTrackId);
+  });
+
+  testWidgets(
+    'Home keeps the imported song and video thumbnail if YouTube is unavailable',
+    (tester) async {
+      final server = FakeServer()
+        ..streamingAvailable = true
+        ..linkRefusal = (503, 'unavailable', 'Try again later')
+        ..recommendations = {
+          'sections': [
+            {
+              'kind': 'jump_back_in',
+              'title': 'Jump back in',
+              'albums': [],
+              'songs': [
+                {
+                  'video_id': 'abcdefghijk',
+                  'title': 'An imported song',
+                  'artist': 'An imported artist',
+                  'last_played': 2000,
+                },
+              ],
+            },
+          ],
+        };
+      await pumpApp(tester, desktop, server: server, start: Destination.home);
+
+      final grid = tester.widget<ShortcutGrid>(find.byType(ShortcutGrid));
+      final song = grid.shortcuts.firstWhere(
+        (item) => item.title == 'An imported song',
+      );
+      expect(
+        (song.art as CoverArt).source,
+        const ArtSource.remote(
+          'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+        ),
+      );
+      expect((song.place as LinkPlace).artist, 'An imported artist');
+    },
+  );
 
   testWidgets('shortcuts, then rows: new, added lately, and to try', (
     tester,

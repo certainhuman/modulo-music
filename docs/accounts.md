@@ -79,6 +79,7 @@ A playlist saved from a year has ordinary playlist permissions.
 
 ## Imports
 
+Imported listening can shape the account's own Home recommendations.
 The app parses exports locally and sends selected lists and listening
 records, including song identifiers and names, timestamps, durations and
 device types when available. It omits the original archive, source account

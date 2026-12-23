@@ -318,6 +318,10 @@ and `albums`. Kinds include `jump_back_in`, `new_releases`, `your_artists`,
 `similar_artists` and `artists_to_try`. The last adds
 `artists` with `musicbrainz_id`, `name` and `catalog_id`. Albums include
 available catalog and MusicBrainz IDs and the release date for new releases.
+In `jump_back_in`, albums include `last_played` in Unix milliseconds.
+When YouTube playback is available, its optional `songs` array includes
+imported songs without a catalog album, with `video_id`, `title`,
+`artist`, `last_played`, and nullable `album`, `duration_ms` and `track_id`.
 
 `POST /radio` requests a batch without adding songs to your library.
 `count` defaults to 25 (1–50). Optional `exclude` accepts up to 500

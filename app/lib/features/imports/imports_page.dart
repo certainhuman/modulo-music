@@ -2,6 +2,8 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:modulo/auth/session.dart';
+import 'package:modulo/features/home/home_page.dart'
+    show recommendationsProvider;
 import 'package:modulo/features/imports/export_models.dart';
 import 'package:modulo/features/imports/import_sender.dart';
 import 'package:modulo/features/imports/imports.dart';
@@ -161,13 +163,26 @@ class _ImportsPageState extends ConsumerState<ImportsPage> {
     final busy = bringIn is ReadingExport || bringIn is SendingExport;
     final still = Motion.reduced(context);
     // What is watched while its songs are found stays open once they are.
-    ref.listen(importsProvider, (_, now) {
+    ref.listen(importsProvider, (before, now) {
       final under = [
         for (final import in now.value ?? const <Import>[])
           if (import.busy) import.id,
       ];
       if (under.isNotEmpty) {
         ref.read(unfoldedImportsProvider.notifier).keep(under);
+      }
+      if (now.value case final ready?) {
+        final wasMatching =
+            before?.value
+                ?.where((item) => item.state == Import.matching)
+                .map((item) => item.id)
+                .toSet() ??
+            const <String>{};
+        if (ready.any(
+          (item) => item.state == Import.done && wasMatching.contains(item.id),
+        )) {
+          ref.invalidate(recommendationsProvider);
+        }
       }
     });
 
@@ -763,6 +778,7 @@ class _ImportBlock extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(serverApiProvider).removeImport(import.id);
+      if (context.mounted) ref.invalidate(recommendationsProvider);
     } on ServerException catch (error) {
       sayRefusal(messenger, error);
     }

@@ -182,13 +182,14 @@ Home omits empty sections.
 
 | Section | Selection |
 |---|---|
-| Jump back in | Recently played albums. |
+| Jump back in | Recently played albums and replayable YouTube Music songs from imported history, newest listens first. |
 | New from artists you follow | Releases in the past 90 days with a known day, newest first. |
 | More from artists you play | Unplayed library albums by frequently played artists. |
 | Artists like … | Similar artists for your top three, with library albums or popular studio albums from MusicBrainz. |
 | Artists you might like | Similar artists outside your library, strongest matches first. |
 
-Artist scores use 90 days of plays, with weight halving every 30 days.
+Personal artist scores use 90 days of plays, including imported plays
+linked to catalog tracks, with weight decreasing with age.
 A favorite counts as three plays. The server refreshes recommendations
 at startup and every ten minutes, with up to 20 MusicBrainz lookups per
 round. Similar artists from ListenBrainz Labs and their albums are cached

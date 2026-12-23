@@ -42,9 +42,9 @@ they load, empty for something never played, so the header never moves.
 From 900 pixels wide, an album's **Plays** column keeps its width the same
 way, headed once a song has a count. An artist's **Your most played**
 appears after five distinct songs. Sort library songs by **Most played**
-to compare counts. Only Modulo plays influence server popularity,
-recommendations, radio and retention. Imported plays count in personal
-statistics.
+to compare counts. Imported plays count in personal statistics and can
+shape your Home recommendations. Server-wide popularity, radio and
+retention use Modulo plays.
 
 ### Annual reviews
 

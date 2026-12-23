@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:modulo/features/home/home_page.dart'
+    show recommendationsProvider;
 import 'package:modulo/features/imports/export_chooser_native.dart'
     if (dart.library.js_interop) 'package:modulo/features/imports/export_chooser_web.dart';
 import 'package:modulo/features/imports/export_models.dart';
@@ -211,6 +213,7 @@ class BringInController extends Notifier<BringIn> {
       _sender = null;
       state = ExportSent(reading, id);
       ref.invalidate(importsProvider);
+      ref.invalidate(recommendationsProvider);
     } on Object catch (error) {
       if (!ref.mounted || turn != _turn) return;
       state = SendFailed(reading, parts, sender.progress, error);

@@ -221,7 +221,9 @@ disabled. Album summaries use `track_count` and `tracks_with_audio` from
 ## Home
 
 Home shows up to eight shortcuts drawn from favorites, recently played
-or added albums and playlists. Recently added uses local library data.
+albums and imported YouTube Music songs, playlists, and recently added
+albums. Home looks up artwork and song details on YouTube for the imported
+songs it shows. Recently added uses local library data.
 Other [recommendations](catalog.md#recommendations) use the latest server
 response, including offline. Pull down to refresh.
 
